@@ -1,0 +1,19 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>サウンドリウム · 録音の保全試験室</title>
+<style>
+:root{font-family:system-ui,sans-serif;color:#294940;background:#eff3e9;font-size:16px}body{margin:0}main{max-width:620px;margin:0 auto;padding:25px 18px 48px}h1{font-size:1.6rem;font-weight:600}p{line-height:1.6}section{background:#fffdf6;border:1px solid #c6d6c4;border-radius:16px;padding:20px;margin-top:14px}button,a.action{font:inherit;min-height:44px;display:inline-flex;align-items:center;box-sizing:border-box;margin:5px;padding:10px 14px;border:1px solid #799b87;background:#e1ebdb;color:#244c3e;border-radius:12px;text-decoration:none}button:disabled{opacity:.45}label{display:block;line-height:1.7}input{inline-size:20px;block-size:20px;vertical-align:middle}#status{white-space:pre-wrap;color:#335546}.note{font-size:.90rem;color:#5c7064}#warning{color:#8f4d27;font-weight:600}.hidden,[hidden]{display:none!important}
+</style>
+<main>
+<a class="action" href="./">← 元のサウンドリウムへ</a>
+<h1>録音の保全試験室</h1>
+<p>録音が途中で止まっても、端末に確定できた元のPCMだけを取り出すための実験室です。通常の録音とは別の、一時保存です。iPhoneの実録音・割り込み・強制終了からの復旧は未検証です。</p>
+<section><div id="status" role="status" aria-live="polite">端末内の保全記録を確認しています。</div><p id="warning" role="alert"></p><button id="reload" type="button">記録を再確認</button></section>
+<section id="capture"><h2>新しい録音</h2><p>最大30秒。マイクは開始ボタンを押した時のみ使用。再読込・中断では自動再開しません。</p>
+<label><input type="checkbox" id="optin"> 録音中の完了済みブロックを端末の別保存領域に一時保持することを承認します。</label>
+<button id="start" disabled type="button">保全録音を開始</button><button id="stop" disabled type="button">録音を終了</button><button id="interrupt" disabled type="button">中断して確定部分だけ残す</button></section>
+<section id="recover" hidden><h2>保全された録音の確認</h2><p id="details"></p>
+<div id="openDraft" hidden><p>別のタブで録音中の可能性があります。録音が終了したことを確認してから、中断記録として保護してください。自動再開しません。</p><label><input type="checkbox" id="confirmSeal"> 別タブでもこの録音が終了していることを確認しました。</label><button id="seal" type="button" disabled>中断扱いで保護</button></div>
+<button id="prepare" type="button" disabled>保全された録音断片を手元へ保存</button>
+<div id="downloads" hidden><p>WAVと由来記録の両方を保存してください。WAVの中に推定無音や欠測は入れていません。</p><button id="wav" type="button">元の区間WAVを保存</button><button id="manifest" type="button">由来記録(JSON)を保存</button><p class="note">保存先で独立に再読込できたことをまだ確認していません。端末内の保全記録は残ります。</p></div>
+<label><input type="checkbox" id="confirmDiscard"> 復元不要、またはWAV・由来記録の両方を確認済みです。端末内の記録を破棄してよいです。</label><button id="discard" type="button" disabled>保全記録を破棄</button>
+<p class="note">世界には自動追加しません。中断由来を保持できる正式な取込・しおり対応はまだありません。</p></section>
+</main><script type="module" src="./recovery-capture-page.mjs"></script></html>

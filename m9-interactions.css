@@ -1,0 +1,135 @@
+/* M9 contextual commands. Existing Sol palette & artwork stay intact. */
+.selection[data-m9-actions=true]{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 10px}
+.selection[data-m9-actions=true] .micro-entry{grid-column:1;grid-row:1;align-self:center}
+.selection[data-m9-actions=true] .select-text{grid-row:1;grid-column:2;min-width:0}
+.selection[data-m9-actions=true] .m9-flower-action-row{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:5px}
+.selection[data-m9-actions=true] .m9-action{display:flex;align-items:center;justify-content:center;flex:1 1 auto;min-height:44px;min-width:44px;width:auto;height:auto;padding:5px 8px;border:1px solid #d5e1c9;border-radius:12px;background:#e7edda;color:#375d4e;font-size:13px;font-weight:700;line-height:1.2;text-align:center;white-space:nowrap}
+.selection[data-m9-actions=true] .m9-action:disabled{opacity:.48;background:#e7edda;color:#385a4b}
+.selection[data-m9-actions=true] #playBtn:not(:disabled){background:#638974;color:#fffdf1}
+.selection[data-m9-actions=true] #selectionStopBtn:not(:disabled){background:#f6d9c6;color:#7d3f36;border-color:#e2b9ab}
+.selection[data-m9-actions=true] .m9-flower-play-status,
+.selection[data-m9-actions=true] .m9-flower-action-note{grid-column:1/-1;margin:0;padding:2px 6px;color:#345746;border-radius:8px;font-size:12px;line-height:1.4;overflow-wrap:anywhere}
+.selection[data-m9-actions=true] .m9-flower-play-status{background:#f7eabf;border:1px solid #e3d9ac;font-weight:650}
+.selection[data-m9-actions=true] .m9-flower-action-note{color:#5b6e61;font-size:11px}
+.selection[data-m9-actions=true]:not(.m9-has-selected):not(.m9-has-playing) .m9-flower-action-row{display:none}
+.selection[data-m9-actions=true] [hidden],#infoBody .m9-capture-primary [hidden],#infoBody .m9-capture-secondary [hidden],#infoBody .m9-control-reason[hidden]{display:none!important}
+#infoBody .m9-capture-primary{margin:10px 0;display:grid;gap:3px}
+#infoBody .m9-capture-primary .m9-primary-action{width:100%;min-height:50px;margin:0;padding:12px 10px;font-size:16px;font-weight:700;border-radius:14px;background:#608b72;color:#fffdf0;line-height:1.4}
+#infoBody .m9-capture-primary[data-phase=stop] .m9-primary-action{background:#ad6763}
+#infoBody .m9-capture-primary[data-phase=reconcile] .m9-primary-action{background:#806e43;color:#fffdf0}
+#infoBody .m9-capture-primary .m9-primary-action:disabled{opacity:1;background:#e7edde;color:#536657;border:1px solid #d1dccd}
+#infoBody .m9-capture-primary-note{margin:3px 2px 5px;font-size:13px;color:#526b5b;line-height:1.6}
+#infoBody .m9-capture-primary[data-phase=add] .m9-capture-primary-note{background:#fff0ce;border:1px solid #ead8ab;border-radius:9px;padding:6px 8px;color:#68502f}
+#infoBody .m9-capture-secondary button{min-height:44px;background:#e3eadc;color:#375b4c;border:1px solid #d4dfd0;font-size:13px}
+#infoBody .m9-capture-secondary #captureDiscard,#infoBody .m9-capture-secondary #captureCancel{background:#f1d9d0;color:#774b42;border-color:#e3c3b7}
+#infoBody .m9-observatory-area{padding:9px;border:1px solid #d9e4d4;border-radius:16px;background:#f1f3e8;display:grid;gap:7px}
+#infoBody .m9-observatory-area[data-kind=record]{background:#faf5e6;border-color:#e7dbc2}
+#infoBody .m9-observatory-area h3{margin:0 4px;font-size:18px;color:#365e50}
+#infoBody .m9-observatory-desc{font-size:13px;color:#536b5e;line-height:1.45;margin:0 4px 4px}
+#infoBody .m9-control-reason{display:block;color:#536757;font-size:12px;line-height:1.5;padding:4px 6px 2px;overflow-wrap:anywhere}
+#infoBody .m9-observatory-command button:disabled{opacity:.64;color:#536657}
+@media(max-width:480px){
+ .selection[data-m9-actions=true]{padding:6px 8px;gap:4px 7px}
+ .selection[data-m9-actions=true] .selected-recipe-link{min-height:25px;-webkit-line-clamp:2}
+ .selection[data-m9-actions=true] .m9-action{font-size:12px;min-height:44px;padding-inline:5px}
+ .selection[data-m9-actions=true] .m9-flower-action-note{max-height:2.8em;overflow:auto}
+}
+@media(max-height:500px){
+ .selection[data-m9-actions=true]{grid-template-columns:minmax(0,1fr);gap:2px;padding:4px 7px}
+ .selection[data-m9-actions=true] .micro-entry{display:none}
+ .selection[data-m9-actions=true] .select-text{grid-column:1}
+ .selection[data-m9-actions=true] .selected-recipe-link{font-size:12px;padding:1px 0;min-height:24px}
+ .selection[data-m9-actions=true] .m9-flower-action-note{display:none}
+ .selection[data-m9-actions=true] .m9-action{font-size:12px}
+}
+@media(min-width:720px) and (min-height:501px){
+ .selection[data-m9-actions=true]{grid-template-columns:auto minmax(0,1fr) auto}
+ .selection[data-m9-actions=true] .m9-flower-action-row{grid-column:3;grid-row:1;flex-wrap:nowrap;align-items:center}
+ .selection[data-m9-actions=true] .m9-flower-action-note{grid-column:2/-1}
+}
+
+/* A single contextual back control is moved to the currently open sheet. */
+html[data-unified-navigation=true] #placementBack,
+html[data-unified-navigation=true] #growthReturn,
+html[data-unified-navigation=true] #returnExplore{display:none!important}
+html[data-unified-navigation=false] #viewNavigation{display:none!important}
+#viewNavigation{display:flex;flex-wrap:wrap;align-items:center;gap:4px 7px;margin:4px 0}
+#viewBackBtn{min-height:38px;max-width:100%;padding:6px 10px;color:#375d4e;background:#eef1dd;font-size:13px;font-weight:650;white-space:normal;text-align:left}
+#viewBackBtn:disabled{background:#e6ebdd;color:#637369;opacity:.8}
+#viewNow{font-size:13px;font-weight:650;line-height:1.35;color:inherit;min-width:0;overflow-wrap:anywhere}
+#viewBackReason{flex-basis:100%;font-size:12px;line-height:1.35}
+#viewBackReason:empty{display:none}
+#viewNavModal{flex:1 0 100%;order:2;min-width:0;}
+#viewNavModal #viewNavigation{padding:6px;border-radius:12px;background:#eff1e3;color:#395c4d;}
+@media(max-width:480px){#viewBackBtn{font-size:12px;min-height:36px}#viewNow{font-size:12px}}
+html[data-unified-navigation=true] #compareBtn{display:none!important}
+/* The world HUD is pointer-transparent except explicitly interactive controls. */
+#viewNavigation,#viewBackBtn,#importRecoveryBtn{pointer-events:auto}
+#viewNow{padding:4px 7px;background:rgba(242,245,226,.94);color:#365748;border-radius:7px;box-shadow:0 1px 3px #28483a16}
+#viewBackReason:not(:empty){display:block;padding:4px 7px;border-radius:7px;background:rgba(246,240,216,.94);color:#685535}
+
+/* M9.5 One menu, one floating surface. The measured rectangle excludes the
+   existing HUD, navigation, map disclosure, movement and playback controls. */
+html[data-open-menu] .statuspane{filter:none;z-index:6}
+html[data-open-menu] #worldDock .world-dock-popover[data-coordinated-menu],
+html[data-open-menu] #exploreMenu[data-coordinated-menu],
+html[data-open-menu] #worldviewMenu[data-coordinated-menu],
+html[data-open-menu] #miniMapPanel[data-coordinated-menu]{
+ position:fixed!important;left:var(--menu-left,8px)!important;top:var(--menu-top,8px)!important;
+ right:auto!important;bottom:auto!important;transform:none!important;
+ width:var(--menu-width,240px)!important;max-width:none!important;
+ max-height:var(--menu-height,140px)!important;min-height:0;z-index:21;
+ overflow:auto;overscroll-behavior:contain;touch-action:pan-y;pointer-events:auto;
+}
+html[data-open-menu] #miniMapPanel[data-coordinated-menu]{overflow:hidden}
+#miniMapPanel[data-coordinated-menu] .minimap-body{max-height:calc(var(--menu-height,140px) - 46px);overflow:auto;overscroll-behavior:contain}
+#miniMapPanel[data-coordinated-menu] summary{height:44px;min-height:44px}
+#exploreMenu .explore-title,#worldviewMenu .worldview-title{position:sticky;top:0;z-index:1;background:#faf8ed;padding:2px 0}
+#exploreMenu .explore-title button,#worldviewMenu .worldview-title button{flex:none}
+@media(max-width:600px),(max-height:500px){
+ html[data-open-menu] #statusText,html[data-open-menu] #zoneIndicator{display:none}
+ html[data-open-menu] #viewBackReason{font-size:11px}
+ html[data-open-menu] .worldstats{display:none}
+ html[data-open-menu] .selection[data-m9-actions=true] .m9-flower-action-note{display:none}
+ html[data-open-menu] #m8Quick{max-height:84px;overflow:auto}
+}
+html[data-menu-tight] #sourceTag,html[data-menu-tight] #zoneIndicator,html[data-menu-tight] #statusText{display:none}
+html[data-menu-tight] .worldstats,html[data-menu-tight] #selectedMeta,html[data-menu-tight] #viewBackReason{display:none}
+html[data-menu-tight] .selection[data-m9-actions=true] .m9-flower-action-note{display:none}
+html[data-menu-tight] #m8Quick{max-height:44px;overflow:auto}
+/* Put the map disclosure next to Back on phones, leaving a single reserved
+   row for walking and sphere controls above the actual playback/selection shelf. */
+@media(max-width:600px) and (min-height:501px){
+ #viewNavHome{display:flex;align-items:flex-start;gap:5px;min-width:0}
+ #viewNavHome #viewNavigation{flex:1;min-width:0}
+ html #viewNavHome #miniMapPanel:not([open]){position:static;flex:none;width:auto;max-width:none;min-width:44px;max-height:none;margin:3px 0;z-index:auto;pointer-events:auto}
+ html #viewNavHome #miniMapPanel:not([open]) summary{width:auto;height:44px;padding:0 6px;font-size:12px;white-space:nowrap;justify-content:center}
+ html #viewNavHome #miniMapPanel:not([open]) summary::before,html #viewNavHome #miniMapPanel:not([open]) summary::after{display:none}
+ html #viewNavHome #miniMapPanel:not([open]) summary img{display:block;width:20px;height:20px}
+ html:not([data-quiet-scene=true]) #moveControls{bottom:calc(var(--m8-bottom-height,179px) + 12px + env(safe-area-inset-bottom));display:flex;align-items:center;gap:4px;z-index:4}
+ html:not([data-quiet-scene=true]) #moveControls>div{gap:4px}
+ html:not([data-quiet-scene=true]) #moveHint{display:none}
+ html:not([data-quiet-scene=true]) #app>.rightcontrols{top:auto;bottom:calc(var(--m8-bottom-height,179px) + 12px + env(safe-area-inset-bottom));transform:none;flex-direction:row;gap:4px;z-index:4}
+ html:not([data-quiet-scene=true]) .rightcontrols .square{width:52px;min-width:44px;min-height:44px;padding:3px}
+ html:not([data-quiet-scene=true]) .rightcontrols #sphereBtn{min-width:44px}
+ html:not([data-quiet-scene=true]) .rightcontrols .tool-illustration{width:24px;height:24px}
+ html[data-open-menu] #sourceTag{display:none}
+}
+@media(max-width:360px) and (min-height:501px){
+ html #viewNavHome #miniMapPanel:not([open]) summary{font-size:0;width:44px;padding:0}
+ html #viewNavHome #miniMapPanel:not([open]) summary img{display:block;width:23px;height:23px}
+}
+@media(max-width:600px) and (min-height:501px){
+ html:not([data-quiet-scene=true]) #moveControls,
+ html:not([data-quiet-scene=true]) #app>.rightcontrols{bottom:calc(var(--m8-bottom-height,179px) + 12px + env(safe-area-inset-bottom))!important}
+ html:not([data-quiet-scene=true]) #app>.rightcontrols{flex-direction:row!important}
+}
+/* The similar-sound shelf returns intact on closing a menu. On a short phone
+   it is a second expandable tool, not a competing surface. */
+@media(max-width:600px) and (max-height:680px){
+ html[data-open-menu] #m8Quick{display:none!important}
+}
+:root{--menu-safe-left:env(safe-area-inset-left,0px);--menu-safe-top:env(safe-area-inset-top,0px);--menu-safe-right:env(safe-area-inset-right,0px);--menu-safe-bottom:env(safe-area-inset-bottom,0px)}
+
+/* A no-fit message must remain readable without becoming a new hit target. */
+#toast{z-index:25;pointer-events:none}
