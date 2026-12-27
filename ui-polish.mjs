@@ -11,7 +11,7 @@ export function installCompactWorldControls(root=document){
  const primary=[['viewBtn','散歩・地図','compass']];
  const sceneryIds=['worldviewBtn','styleBtn','appearanceBtn','mosaicIntroBtn','growthBtn','newScaleBtn'];
  const recordingIds=['layersBtn','scoreBtn','worldListenBtn','backupBtn'];
- const observationIds=['inspectBtn','compareBtn','grainBtn','lensBtn','clusterBtn'];
+ const observationIds=['guideBtn','inspectBtn','compareBtn','grainBtn','lensBtn','clusterBtn'];
  const externalIds=['styleBtn','viewBtn','lensBtn','inspectBtn'];
  const externalPositions=externalIds.map(id=>[button(id),button(id)?.parentNode,button(id)?.nextSibling]);
  const activeIds=['stereoOverlayOff','macroOverlayOff','microOverlayOff','lodOff','rootsOff','contradictionOff','directBloomOff','recurrenceOff','traversalOff','scoreRouteOff','m8BridgeOff'];
@@ -38,8 +38,8 @@ export function installCompactWorldControls(root=document){
    const b=button(id);if(!b)continue;b.classList.add('world-dock-tile');b.dataset.dockIcon=icon;b.dataset.dockLabel=label;dock.append(b);
  }
  for(const [g,ids] of [[landscape,sceneryIds],[recordings,recordingIds],[obs,observationIds],[active,activeIds]]){
-   for(const id of ids){const b=button(id);if(b){const icon={worldviewBtn:'landscape',appearanceBtn:'palette',growthBtn:'landscape',layersBtn:'layers',scoreBtn:'score',worldListenBtn:'listen',backupBtn:'save',compareBtn:'lens',grainBtn:'observe',clusterBtn:'overlay'}[id];if(icon)b.dataset.menuIcon=icon;g.body.append(b);}}
-   const hint=e('p',null,g===landscape?'世界の見え方・育った場所':g===recordings?'録音を管理・聴く・保存':g===obs?'音の関係や細かい観測':'表示中の補助線を閉じる');hint.className='dock-hint';g.body.prepend(hint);dock.append(g.detail);
+   for(const id of ids){const b=button(id);if(b){const icon={guideBtn:'guide',worldviewBtn:'landscape',appearanceBtn:'palette',growthBtn:'landscape',layersBtn:'layers',scoreBtn:'score',worldListenBtn:'listen',backupBtn:'save',compareBtn:'lens',grainBtn:'observe',clusterBtn:'overlay'}[id];if(icon)b.dataset.menuIcon=icon;g.body.append(b);}}
+   const hint=e('p',null,g===landscape?'世界の見え方・育った場所':g===recordings?'録音を管理・聴く・保存':g===obs?'世界の説明・音の関係・細かい観測':'表示中の補助線を閉じる');hint.className='dock-hint';g.body.prepend(hint);dock.append(g.detail);
  }
  for(const id of urgentIds){const b=button(id);if(b)alerts.append(b);}
  // Never hide an unfamiliar control added by a subsequent feature.
