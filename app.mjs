@@ -24,7 +24,7 @@ import {compareObserverContradictions,CONTRADICTION_LENSES} from './contradictio
 import {drawContradiction,CONTRAST_COLORS} from './contradiction-visual.mjs';
 import {pageSlice} from './list-pages.mjs';
 import * as THREE from './vendor/three.module.min.js';
-import {analyzeWavBlob} from './audio-analysis.mjs';
+import {analyzeWavBlob} from './m10-audio-analysis.mjs';
 import {preflightImport,assertMetadataBudget} from './import-preflight.mjs';
 import {mountCaptureDiagnostics} from './capture-diagnostics.mjs';
 let captureDiagnosticsPanel=null;
@@ -162,6 +162,13 @@ import {createWorldSynth,buildWorldSynthesisPlan,renderWorldSynthesisWav} from '
 import {collectGuideEvidence} from './world-guide-evidence.mjs';
 import {narrateGuide} from './world-guide-catalog.mjs';
 import {mountWorldGuide} from './world-guide-ui.mjs';
+import {runStagedPreparation,exhaustPreparation,abortPreparation,yieldPreparationFrame} from './m10-staged-preparation.mjs';
+import {restoreWorldBasePrototypes} from './m10-world-base.mjs';
+import {supportsWorldArt,WORLD_ART_PROTOCOL} from './m10-world-art.mjs';
+import {mountLiveInline} from './m10-live-inline.mjs';
+import {planAutoStroll,createAutoStrollController} from './m10-auto-stroll-plan.mjs';
+import {createExteriorModal,exteriorEntryGate,exteriorStopChoice} from './m10-exterior-modal.mjs';
+import {createImportProgressHUD} from './m10-progress-hud.mjs';
 const $=id=>document.getElementById(id);
 const worldSynth=createWorldSynth();
 installMobileProjectMenu(document);installCompactWorldControls(document);
@@ -169,6 +176,10 @@ const flowerUI=mountFlowerActions($('selection'),{onSimilar:()=>openInfo('compar
 let guidePanel=null,guideTab='world',guideKeyNow=null;const guideOpened=new Set();
 const guideWhy=document.createElement('button');guideWhy.type='button';guideWhy.id='guideWhyBtn';guideWhy.className='m9-action m9-flower-why';guideWhy.textContent='なぜこの形？';guideWhy.disabled=true;guideWhy.onclick=()=>openGuide('form');flowerUI.play.after(guideWhy);
 const canvas=$('world'),audio=$('originalAudio');
+let importHUDImpl=null,inlineCapture=null,inlineBusyOwned=false,captureOutputFence=null;
+try{importHUDImpl=createImportProgressHUD({host:document.querySelector('.statuspane')});}catch(error){console.warn('M10 progress HUD unavailable',error);}
+const hudCall=(method,...args)=>{try{importHUDImpl?.[method]?.(...args);}catch(error){console.warn('M10 HUD display failed',error);try{importHUDImpl?.finish?.();}catch{}importHUDImpl=null;}};
+const importHUD={begin:(...a)=>hudCall('begin',...a),update:(...a)=>hudCall('update',...a),analysisProgress:(...a)=>hudCall('analysisProgress',...a),finish:()=>hudCall('finish')};
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
 let style='garden',lens='coarse',view='walk',world=null,fragments=[],demo=true,calByLens={},assets=new Map(),busy=false,selected=null,playing=false,playEnd=null,renderer=null,cpu=null,cpuLayer=null;
@@ -178,7 +189,8 @@ let yaw=0,pitch=0,footCamera=false,pressed=new Set(),keys=new Set(),pointerMap=n
 const frameGovernor=createFrameGovernor(),renderDirty=createRenderDirtyTracker(),mapDirty=createRenderDirtyTracker();
 let renderingHalted=false,projectionWarning=null;const projectionIssues=new Map();
 let worldview=worldviewState(),lastWorldviewDraw=0,worldviewFrame=null,worldviewHitChoices=null;
-let scoreAutoPose=null;
+let scoreAutoPose=null,autoStroll=null,autoStrollScope=null,autoStrollNotice='',autoStrollUIKey='';
+let exteriorModal=null,exteriorPoseSerial=0,exteriorPoseRefs=null;
 let landingArmed=false,explorationGestures=null,landingBefore=null,walkSpeed=1,quietView=false,lastMapRender=0;
 const minimap=createMinimap($('miniMapCanvas'));
 const viewHistory=createViewHistory(),geometryTokens=new Map();let historyEpoch=0,geometrySerial=0,viewMoveDepth=0,explicitPanelNav=0,explicitPanelBefore=null,viewHistoryRestoring=false;
@@ -465,11 +477,11 @@ function appendVisitEvidence(container,n){
 const scaleLabel=(s)=>s===1000?'1秒の庭':s+'msの粒の庭';
 function selectedTime(n){return n?.shortOnly||n?.scaleMs!=null?n.start?.toFixed(3)+'–'+n.end?.toFixed(3)+'秒':fmtTime(n?.start)+'–'+fmtTime(n?.end);}
 function syncFlowerActions(){
- guideWhy.disabled=!selected;guideWhy.title=selected?'選んだ形の理由を、ワールドガイドで読む':'音のかけらを選んでね。';guidePanel?.playing(playing||pendingPlay,playingSelectionId);
- const n=selected,canListen=!!srcOf(n)&&!!n&&!captureLive(),canScore=!!srcOf(n)&&!busy&&!metaBusy&&!coreMutationPending()&&!captureLive()&&['ready','ephemeral'].includes(storageMode)&&score.length<MAX_SCORE;
+ guideWhy.disabled=!selected||inlineCaptureActive();guideWhy.title=selected?'選んだ形の理由を、ワールドガイドで読む':'音のかけらを選んでね。';guidePanel?.playing(playing||pendingPlay,playingSelectionId);
+ const n=selected,canListen=!!srcOf(n)&&!!n&&!captureAudioBlocked(),canScore=!!srcOf(n)&&!busy&&!metaBusy&&!coreMutationPending()&&!captureAudioBlocked()&&['ready','ephemeral'].includes(storageMode)&&score.length<MAX_SCORE;
  const activeScore=(scoreState.playing||scoreState.pending)&&scoreState.id;
  const activeId=playingSelectionId??(activeScore?scoreState.id:null),activeLabel=playingSelectionLabel??(activeScore?'譜面・'+m8Describe(scoreState.id):null);
- updateFlowerActions(flowerUI,{selectedId:n?.id??null,playingId:activeId,playingLabel:activeLabel,playingPending:pendingPlay||scoreState.pending,canListen,canCompare:!!n&&!captureLive()&&storageMode!=='archive',canScore,listenReason:captureLive()?'録音中は試聴できません。':!srcOf(n)?'音声のない見本または元録音が未確認です。':null,compareReason:captureLive()?'録音中は比較できません。':null,scoreReason:score.length>=MAX_SCORE?'譜面の上限に達しました。':storageMode==='blocked'?'保存状態を確認してから追加してね。':busy||metaBusy||coreMutationPending()?'現在の観測・保存の終了を待ってね。':!srcOf(n)?'元の録音がありません。':null});
+ updateFlowerActions(flowerUI,{selectedId:n?.id??null,playingId:activeId,playingLabel:activeLabel,playingPending:pendingPlay||scoreState.pending,canListen,canCompare:!!n&&!captureAudioBlocked()&&storageMode!=='archive',canScore,listenReason:captureAudioBlocked()?'録音中は試聴できません。':!srcOf(n)?'音声のない見本または元録音が未確認です。':null,compareReason:captureAudioBlocked()?'録音中は比較できません。':null,scoreReason:score.length>=MAX_SCORE?'譜面の上限に達しました。':storageMode==='blocked'?'保存状態を確認してから追加してね。':busy||metaBusy||coreMutationPending()?'現在の観測・保存の終了を待ってね。':!srcOf(n)?'元の録音がありません。':null});
 }
 function updateProjectBadge(){
  refreshGuide();
@@ -490,7 +502,7 @@ function updateProjectBadge(){
  $('worldListenBtn').disabled=busy||metaBusy||['checking','archive','blocked'].includes(storageMode);
  $('grainBtn').disabled=coreMutationPending()||busy||metaBusy||storageMode==='archive'||storageMode==='checking'||storageMode==='blocked';$('grainBtn').dataset.active=String(worldScale!==1000);$('grainBtn').textContent='音の細かさ：'+(worldScale===1000?'1秒':worldScale+'ms')+' · 粒 '+shortData.filter(n=>n.scaleMs===(worldScale===1000?50:worldScale)).length;
  $('compareBtn').disabled=busy||metaBusy||storageMode==='archive';$('compareBtn').dataset.active=String(comparisonLens!=='texture');$('compareBtn').textContent=placementLens?'別配置の定規':comparisonLens==='texture'?'音を比べる':'定規：'+(comparisonDefinition()?.label||'別');
- $('appearanceBtn').disabled=coreMutationPending()||worldScale!==1000||busy||metaBusy||storageMode==='archive'||storageMode==='blocked'||storageMode==='checking';$('appearanceBtn').textContent='造形版：'+(worldScale!==1000?'粒の庭':appearanceRegistry.get(appearanceVersion)?.label||'未対応');$('appearanceBtn').dataset.rich=String(m6Family(appearanceVersion)||appearanceVersion===APPEARANCE_VERSION);$('mosaicIntroBtn').hidden=m6Family(appearanceVersion)||appearanceVersion===SWIRL_APPEARANCE||worldScale!==1000||storageMode==='archive'||storageMode==='blocked';$('mosaicIntroBtn').disabled=coreMutationPending()||busy||metaBusy||storageMode==='checking';updateGrowthBadge();if(selected&&typeof refreshM8Quick==='function')refreshM8Quick();syncFlowerActions();updateViewHistoryUI();
+ $('appearanceBtn').disabled=coreMutationPending()||worldScale!==1000||busy||metaBusy||storageMode==='archive'||storageMode==='blocked'||storageMode==='checking';$('appearanceBtn').textContent='造形版：'+(worldScale!==1000?'粒の庭':appearanceRegistry.get(appearanceVersion)?.label||'未対応');$('appearanceBtn').dataset.rich=String(m6Family(appearanceVersion)||appearanceVersion===APPEARANCE_VERSION);$('mosaicIntroBtn').hidden=m6Family(appearanceVersion)||appearanceVersion===SWIRL_APPEARANCE||worldScale!==1000||storageMode==='archive'||storageMode==='blocked';$('mosaicIntroBtn').disabled=coreMutationPending()||busy||metaBusy||storageMode==='checking';updateGrowthBadge();if(selected&&typeof refreshM8Quick==='function')refreshM8Quick();syncFlowerActions();updateViewHistoryUI();$('playBtn').disabled=!srcOf(selected)||captureAudioBlocked();$('worldSynthToggle').disabled=captureAudioBlocked();inlineCapture?.refreshGate();if(typeof autoStrollGuard==='function')autoStrollGuard();if(typeof syncAutoStrollUI==='function')syncAutoStrollUI();
 }
 // M7's local observation prefix and the source-score cue are different clocks.
 function completeM7ScoreView(){
@@ -690,13 +702,21 @@ function attachMacroWorld(w,rows,sourceAssets=[...assets.values()],acousticWorld
  for(const n of w.nodes){const m=visualRecipe(n)?.m6;if(m)m.macro=macroSceneIntentFor(plan,n.id);}
  return w;
 }
-function prepareWorld(nextFragments,nextCal,nextLens=lens,nextStyle=style,hidden=hiddenSourceHashes,nextAppearance=appearanceVersion,opts={}){
+function* prepareWorldSteps(nextFragments,nextCal,nextLens=lens,nextStyle=style,hidden=hiddenSourceHashes,nextAppearance=appearanceVersion,opts={}){
  const scale=opts.scale??worldScale,rows=opts.rows??shortData,priorShort=opts.shortCals??shortCalibrationByScale;
- const {world:base,calibrationByDomain:cals}=compileLayeredWorld(nextFragments,{lens:nextLens,calibrationByDomain:nextCal,hiddenSourceHashes:[...hidden],seed:177});
- let shortCals=priorShort,activeShort=null,ledger=[];
- for(const ms of [50,250]){
-  const r=compileShortWorld(rows,{scaleMs:ms,lens:nextLens,calibrationByScale:shortCals,hiddenSourceHashes:[...hidden],compileLayeredWorld,multiscaleDistance,seed:177});
-  shortCals=r.calibrationByScale;if(scale===ms)activeShort=r;ledger=r.ledger;
+ let base,cals,shortCals,activeShort,ledger;
+ if(opts.numericBase){
+  ({base,cals,shortCals,activeShort,ledger}=opts.numericBase);
+  yield {stage:opts.numericBase.artReady?"art-worker":"base-worker",label:opts.numericBase.artReady?"音の定規・形と地層の準備が完了しました":"音の定規と粒の準備が完了しました"};
+ }else{
+  ({world:base,calibrationByDomain:cals}=compileLayeredWorld(nextFragments,{lens:nextLens,calibrationByDomain:nextCal,hiddenSourceHashes:[...hidden],seed:177}));
+  yield {stage:"base",label:"音の定規を整えています"};
+  shortCals=priorShort;activeShort=null;ledger=[];
+  for(const ms of [50,250]){
+   const r=compileShortWorld(rows,{scaleMs:ms,lens:nextLens,calibrationByScale:shortCals,hiddenSourceHashes:[...hidden],compileLayeredWorld,multiscaleDistance,seed:177});
+   shortCals=r.calibrationByScale;if(scale===ms)activeShort=r;ledger=r.ledger;
+   yield {stage:"short-"+ms,label:ms+"msの粒を整えています"};
+  }
  }
  const pipeline=scale===1000?appearanceRegistry.get(nextAppearance):GRAIN_PIPELINE;if(!pipeline)throw Error('未対応の造形版です。');
  const chosenPlacement=scale===1000?(Object.hasOwn(opts,'placement')?opts.placement:placementLens):null;
@@ -705,9 +725,11 @@ function prepareWorld(nextFragments,nextCal,nextLens=lens,nextStyle=style,hidden
  let next,art,placementCal=null,growthBase=null;
  if(chosenPlacement){
    growthBase=pipeline.attach(base,{allFragments:nextFragments});annotateStructure(growthBase,nextFragments);attachMacroWorld(growthBase,nextFragments,opts.sourceAssets);
+   yield {stage:"origin-art",label:"元の世界の形を準備しています"};
    const placementCalInput=Object.hasOwn(opts,'placementCal')?opts.placementCal:placementCals.get(chosenKey)||{};
    const r=chosenPlacement==='composite'?compileCompositeLens(nextFragments,{weights:chosenWeights,calibrationByDomain:placementCalInput,hiddenSourceHashes:[...hidden],textureNodes:base.nodes}):compilePlacementLens(placementRows(nextFragments),{lens:chosenPlacement,calibrationByDomain:placementCalInput,hiddenSourceHashes:[...hidden],comparisonVector,structureVector,textureNodes:base.nodes});
    next=r.world;placementCal=r.calibrationByDomain;
+   yield {stage:"placement",label:"別の定規の位置を整えています"};
    // A measured position under the alternate lens does not establish a
    // Texture-based landform. Coordinates remain available in the point map.
    art={...next,nodes:next.nodes.filter(n=>n.textureValid!==false)};
@@ -716,12 +738,67 @@ function prepareWorld(nextFragments,nextCal,nextLens=lens,nextStyle=style,hidden
    // The visual art subset alone authorizes scene projections. Non-art rows retain a null Intent.
    for(const n of next.nodes)if(n.visualUnsupported)compileSceneIntents({nodes:[n]});
    next.sceneStats=art.sceneStats;next.structureStats=art.structureStats;next.m6MacroPlan=art.m6MacroPlan;
+ }else if(opts.numericBase?.artReady){
+  if(scale!==1000||opts.numericBase.artProtocol!==WORLD_ART_PROTOCOL||opts.numericBase.artAppearance!==nextAppearance)throw Error('候補景色の造形版が一致しません。');
+  next=art=growthBase=base;
  }else{next=scale===1000?pipeline.attach(base,{allFragments:nextFragments}):attachGrainIntents(activeShort.world);if(scale===1000){annotateStructure(next,nextFragments);attachMacroWorld(next,nextFragments,opts.sourceAssets);}art=next;growthBase=next;}
- const groups=[];
- try{if(renderer||cpu){groups.push(pipeline.terrain(art,nextStyle));groups.push(pipeline.atmosphere(art,nextStyle));groups.push(pipeline.objects(art,groups[0],nextStyle));groups.push(buildMap(next));groups.push(pipeline.phenomena(art,groups[0],nextStyle));if(renderer)groups.push(pipeline.sphere(art,groups[0],nextStyle));}}
- catch(e){groups.forEach(dispose);throw e}
- return {next,art,growthBase,cals,shortCals,scale,ledger,groups,chosenPlacement,placementCal,chosenWeights,chosenKey};
+ yield {stage:"art",label:"形と地層を準備しています"};
+ const groups=[];let complete=false;
+ try{
+  if(renderer||cpu){
+   groups.push(pipeline.terrain(art,nextStyle));yield {stage:"terrain",label:"新しい大地を組み立てています"};
+   groups.push(pipeline.atmosphere(art,nextStyle));yield {stage:"atmosphere",label:"新しい空を組み立てています"};
+   groups.push(pipeline.objects(art,groups[0],nextStyle));yield {stage:"objects",label:"花や木を組み立てています"};
+   groups.push(buildMap(next));yield {stage:"map",label:"観測地図を組み立てています"};
+   groups.push(pipeline.phenomena(art,groups[0],nextStyle));yield {stage:"phenomena",label:"光や現象を組み立てています"};
+   if(renderer){groups.push(pipeline.sphere(art,groups[0],nextStyle));yield {stage:"sphere",label:"世界球を組み立てています"};}
+  }
+  complete=true;
+  return {next,art,growthBase,cals,shortCals,scale,ledger,groups,chosenPlacement,placementCal,chosenWeights,chosenKey};
+ }finally{if(!complete)groups.forEach(dispose);}
 }
+function prepareWorld(...args){return exhaustPreparation(prepareWorldSteps(...args));}
+// Worker boundary for numerical geometry inputs only. The exact existing
+// render construction remains staged on main; old synchronous paths stay intact.
+async function prepareNumericalBase({fragments,calibration,rows,shortCals,lens,scale,hiddenSourceHashes,appearance,placement,sourceMetadata},job){
+ if(typeof Worker==='undefined')return null;
+ const requestBase={fragments,calibration,rows,shortCals,lens,scale,hiddenSourceHashes,seed:177};
+ const artWanted=supportsWorldArt({appearance,scale,placement});
+ const validWorld=w=>w&&Array.isArray(w.nodes)&&Array.isArray(w.edges)&&Array.isArray(w.allEdges)&&w.stats&&typeof w.stats==='object';
+ // One combined numeric+art job on the supported ordinary 1s view; on
+ // failure try exact numerical-only, then the old staged main path.
+ for(const artJob of artWanted?[true,false]:[false]){
+  abortPreparation(job.abort.signal);
+  if(importJob!==job)throw Error('観測の世代が変わりました。');
+  let worker;
+  try{
+   worker=new Worker(artJob?'./m10-world-art-worker.mjs':'./m10-world-base-worker.mjs',{type:'module'});
+   const payload=artJob?{...requestBase,appearance,placement,sourceMetadata}:requestBase;
+   const request=workerRequest(worker,payload,{
+    signal:job.abort.signal,decode:m=>m?.error?{kind:'error',error:m.error}:m?.result?{kind:'result',value:m.result}:null
+   });
+   const result=await request.promise;
+   abortPreparation(job.abort.signal);
+   if(importJob!==job)throw Error('観測の世代が変わりました。');
+   if(!validWorld(result?.base)||!Array.isArray(result.ledger)||(scale===1000?result.activeShort!==null:result.activeShort?.scaleMs!==scale||!validWorld(result.activeShort?.world)))throw Error('数値の準備結果を確認できません。');
+   if(artJob){
+    const record=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
+    const recipe=result.base.sceneStats,structure=result.base.structureStats;
+    const expectedRecipe=['soundrium.world-recipe.m1.2','soundrium.world-recipe.m1.5','soundrium.world-recipe.m1.6-paper-sea'].includes(appearance)?appearance:'soundrium.world-recipe.m2.2-mosaic-v1';
+    const validArt=record(recipe)&&recipe.recipeVersion===expectedRecipe&&record(recipe.families)&&record(structure)&&structure.version==='soundrium.structure.v1'&&structure.visualVersion==='soundrium.structure-visual.v1'&&Number.isSafeInteger(structure.total)&&Number.isSafeInteger(structure.visibleNodes)&&structure.visibleNodes>=0&&structure.total>=structure.visibleNodes&&record(structure.all)&&record(structure.visible)&&record(structure.windows);
+    if(result.artReady!==true||result.artProtocol!==WORLD_ART_PROTOCOL||result.artAppearance!==appearance||!validArt)throw Error('候補景色の造形版・準備結果を確認できません。');
+   }else if(result.artReady||result.base.sceneStats||result.base.structureStats)throw Error('定規の応答に別の候補景色が含まれています。');
+   return restoreWorldBasePrototypes(result,{priorShortCals:shortCals});
+  }catch(error){
+   if(job.abort.signal.aborted||importJob!==job)throw error;
+   // Never adopt malformed candidates, never retry an aborted/stale job.
+   console.warn(artJob?'M10 art worker unavailable; using numerical-only fallback':'M10 world base worker unavailable; using staged main path',error);
+  }
+ }
+ return null;
+}
+
+
 function commitWorld(prepared,resetCamera=false){
  adoptionStartedWorlds.add(prepared);
  clearWorldviewFrame();
@@ -947,7 +1024,7 @@ function renderM8Ear(){
  if(!trial){body.append(create('p','この音には、三つの条件で測れ、原音も確認できる明確な反転候補がまだありません。別の花を選んでね。','note'));return;}
  const holder=create('div',null,'info-card m8-ear');body.append(holder);const earStore=createM8EarStore();
  m8EarPanel=mountM8Ear(holder,{trial,playIds:async(refs,{signal})=>{
-  if(signal.aborted||!refs.every(r=>m8EarResolve(r)))throw Error('元音の支持が見つかりません。');stopAudio();stopScore();stopWorldListening();m8EarPlayer?.dispose();
+  if(captureAudioBlocked()||signal.aborted||!refs.every(r=>m8EarResolve(r)))throw Error('元音の支持が見つかりません。');stopAudio();stopScore();stopWorldListening();m8EarPlayer?.dispose();
   const exact=new Map(refs.map(r=>[r.id,r]));const instance=createScorePlayer({audio:$('m8EarAudio'),resolve:id=>m8EarResolve(exact.get(id)),onState:st=>{if(st.error)toast('元音の試聴に失敗しました。');}});m8EarPlayer=instance;
   signal.addEventListener('abort',()=>{if(m8EarPlayer===instance){instance.dispose();m8EarPlayer=null;}},{once:true});
   if(!await instance.play(refs.map(r=>r.id)))throw Error('試聴を開始できません。');
@@ -1236,7 +1313,7 @@ function renderSelected(){
  refreshRoots();const n=selected;if(microWorldState&&n?.id!==microWorldState.selectedId)closeMicroWorld();if(!n){$('selectedLabel').disabled=true;$('microBtn').disabled=true;$('selectedLabel').textContent='音のかけらを探そう';$('selectedMeta').textContent='花・雲・光を触ると、元の断片が分かるよ。';$('playBtn').disabled=true;$('addScoreBtn').disabled=true;syncFlowerActions();updateViewHistoryUI();return;}
  const a=srcOf(n);$('selectedLabel').disabled=false;$('selectedLabel').textContent=(n.zone==='sky'?'空の音':n.zone==='ground'?'大地の音':n.zone==='horizon'?'境界の音':'未比較の音')+' ・ '+familyName(n)+' · '+selectedTime(n);
  $('selectedMeta').textContent= n.numericOnly?'数値サンプル（音声なし） · 関係 '+(n.neighbors?.length||0)+'本':(a?(notesReady?titleFor(notesState,a):a.name):'元録音')+' · '+(n.rmsDb===null?(n.shortOnly&&n.level?.silence!==true&&!n.shortVisual?.level?.silence?'音量未定義':'無音'):Number.isFinite(n.rmsDb)?n.rmsDb.toFixed(1)+' dBFS':'音量未定義')+' · '+(n.notComparable?'比較不能':placementLens?'別配置・順位のみ':'音色関係 '+(n.neighbors?.length||0)+'本');
- $('microBtn').disabled=!a||!!n.shortOnly||busy||metaBusy||storageMode==='archive';$('playBtn').disabled=!a;$('playBtn').textContent=playing?'■':'▷';$('addScoreBtn').disabled=coreMutationPending()||!a||busy||metaBusy||score.length>=MAX_SCORE;syncFlowerActions();updateViewHistoryUI();
+ $('microBtn').disabled=!a||!!n.shortOnly||busy||metaBusy||storageMode==='archive';$('playBtn').disabled=!a||captureAudioBlocked();$('playBtn').textContent=playing?'■':'▷';$('addScoreBtn').disabled=coreMutationPending()||!a||busy||metaBusy||score.length>=MAX_SCORE;syncFlowerActions();updateViewHistoryUI();
 }
 function selectNode(id,visit=false){
  if(recurrencePair&&selected?.id!==id)closeRecurrencePair();
@@ -1270,7 +1347,64 @@ function rememberNavigation(){
  const pose=navigationSavePose(context,viewState(),scoreAutoPose);
  if(navigationMemory.remember(context,pose))navigationMemory.setActiveMode(context,modeOf(pose));
 }
-function manualNavigation(){scoreAutoPose=null;}
+function manualNavigation(){scoreAutoPose=null;if(typeof stopAutoStroll==='function')stopAutoStroll('manual-input');}
+function autoStrollPose(){return {x:camera.position.x,y:camera.position.y,z:camera.position.z,yaw,pitch};}
+function autoStrollRevision(){return [projectRevision,historyEpoch,geometrySerial,worldScale,lens,appearanceVersion,style].join('|');}
+function autoStrollAllowed(){
+ return !!world&&!!terrain&&!!objects&&!demo&&assets.size>0&&['ready','ephemeral'].includes(storageMode)&&!busy&&!metaBusy&&!coreMutationPending()&&!pendingImport&&!captureAudioBlocked()&&!inlineCaptureBlocked()&&!quietView&&!placementLens&&worldScale===1000&&sphereMode==='off'&&view==='walk'&&!animateWorld&&phase>=.999&&!renderingHalted&&!scoreState.playing&&!scoreState.pending&&!playing&&!pendingPlay&&!worldListenPlayer&&!wholeShortPlaying&&!microAudio&&!landingArmed;
+}
+function autoStrollRunning(){return autoStroll?.snapshot().state==='running';}
+function autoStrollCurrent(){return !!autoStrollScope&&autoStrollScope.world===world&&autoStrollScope.terrain===terrain&&autoStrollScope.objects===objects&&autoStrollScope.renderWorld===renderWorld&&autoStrollScope.revision===autoStrollRevision();}
+const AUTO_STROLL_REASONS={'manual-input':'手動操作で終了しました。','context-changed':'景色・観測の条件が変わったため終了しました。','support-changed':'先の地面を確認できないため停止しました。','start-not-supported-ground':'支持された地面に立ってから始めてね。','no-supported-visible-stops':'今の庭には歩いて巡れる実測地点がありません。','no-continuous-supported-route':'ここから連続して歩ける経路がありません。','too-many-nodes':'この庭の観測数では試験散歩を開始できません。','stopped':'自動散歩を終了しました。'};
+function syncAutoStrollUI(force=false){
+ const panel=$('autoStrollPanel');if(!panel)return;
+ const a=autoStroll?.snapshot(),running=a?.state==='running',paused=a?.state==='paused',allowed=autoStrollAllowed();
+ const message=running?'自動散歩 '+Math.min(a.index+1,a.total)+' / '+a.total+' 地点':paused?'一時停止中・手動操作で終了':autoStrollNotice||(!allowed?'平面の実測庭・完成表示で利用できます。':'支持された地面を、ゆっくり巡ります。');
+ const key=[message,running,paused,allowed,sphereMode].join('|');if(!force&&key===autoStrollUIKey)return;autoStrollUIKey=key;
+ $('autoStrollState').textContent=message;$('autoStrollStart').disabled=!allowed||running||paused;$('autoStrollStart').hidden=running||paused;
+ $('autoStrollPause').hidden=!running&&!paused;$('autoStrollPause').disabled=paused&&!allowed;$('autoStrollPause').textContent=paused?'再開':'一時停止';
+ $('autoStrollStop').hidden=!running&&!paused;
+ if(running||paused)$('moveHint').textContent=running?'自動散歩中・手動操作で終了':'自動散歩を一時停止中';
+ else $('moveHint').textContent=sphereMode==='outside'?'WASD / 方向キーで球を回す':'WASD / 方向キー · ドラッグで見回す';
+}
+function stopAutoStroll(reason='stopped'){
+ if(!autoStroll)return;const a=autoStroll.snapshot();if(!['running','paused'].includes(a.state))return;
+ autoStroll.stop(reason);autoStrollNotice=AUTO_STROLL_REASONS[reason]??AUTO_STROLL_REASONS.stopped;autoStrollScope=null;syncAutoStrollUI();frameGovernor.invalidate();
+}
+function pauseAutoStroll(){if(autoStrollRunning()){autoStroll.pause();syncAutoStrollUI();frameGovernor.invalidate();}}
+function startAutoStroll(){
+ if(!autoStrollAllowed()||autoStrollRunning()||autoStroll?.snapshot().state==='paused')return;
+ const revision=autoStrollRevision(),pose=autoStrollPose();
+ const plan=planAutoStroll({nodes:world.nodes,getVisiblePosition:getPos,terrain,pose,revision});
+ if(!plan.ready){autoStrollNotice=AUTO_STROLL_REASONS[plan.reason]??'散歩の準備を確認できません。';syncAutoStrollUI();return;}
+ // Never jump to the first node. A valid current pose is the route origin.
+ autoStroll=createAutoStrollController({plan,terrain});autoStrollScope={world,terrain,objects,renderWorld,revision};autoStrollNotice='';scoreAutoPose=null;
+ closeExplore();keys.clear();pressed.clear();pointerMap.clear();canvas.focus({preventScroll:true});
+ autoStroll.start({pose:autoStrollPose(),revision:autoStrollRevision()});syncAutoStrollUI();frameGovernor.invalidate();
+}
+function resumeAutoStroll(){
+ if(autoStroll?.snapshot().state!=='paused'||!autoStrollAllowed())return;
+ if(!autoStrollCurrent()){stopAutoStroll('context-changed');return;}
+ closeExplore();keys.clear();pressed.clear();pointerMap.clear();canvas.focus({preventScroll:true});
+ const a=autoStroll.resume({pose:autoStrollPose(),revision:autoStrollRevision()});
+ if(a.state==='stopped'){autoStrollNotice=AUTO_STROLL_REASONS[a.reason]??AUTO_STROLL_REASONS.stopped;autoStrollScope=null;}
+ syncAutoStrollUI();frameGovernor.invalidate();
+}
+function autoStrollGuard(){
+ if(!autoStroll||!['running','paused'].includes(autoStroll.snapshot().state))return;
+ if(!autoStrollCurrent()||!autoStrollAllowed()||document.hidden){stopAutoStroll('context-changed');return;}
+ if(autoStrollRunning()&&worldInputBlocked())pauseAutoStroll();
+}
+function stepAutoStroll(dt){
+ if(!autoStrollRunning())return false;
+ if(keys.size||pressed.size||pointerMap.size){stopAutoStroll('manual-input');return false;}
+ autoStrollGuard();if(!autoStrollRunning())return true;
+ const a=autoStroll.tick({dt,pose:autoStrollPose(),revision:autoStrollRevision()});
+ if(a.state==='stopped'){autoStrollNotice=AUTO_STROLL_REASONS[a.reason]??AUTO_STROLL_REASONS.stopped;autoStrollScope=null;syncAutoStrollUI();return true;}
+ const p=a.pose;camera.position.set(p.x,p.y,p.z);yaw=p.yaw;pitch=p.pitch;footCamera=true;camera.rotation.set(pitch,yaw,0,'YXZ');
+ if(a.state==='complete'){autoStrollNotice='散歩が終わりました。';autoStrollScope=null;rememberNavigation();}
+ syncAutoStrollUI();return true;
+}
 function clearLandingReturn(){landingBefore=null;}
 function navigationMarker(){
  const m=viewMarker(sphereMode,sphereControls,camera.position.toArray(),yaw);
@@ -1332,7 +1466,7 @@ function pick(x,y){if(pickWorldviewEvidence(x,y))return;if(cpu&&!renderer){const
 function stopAudio(){if(typeof worldSynth!=='undefined')worldSynth.quiet();++playToken;audioStartTask?.cancel();audioStartTask=null;audio.pause();playing=false;pendingPlay=false;playEnd=null;microAudio=false;playingSelectionId=null;playingSelectionLabel=null;$('playBtn').textContent='▷';syncMicroAudio();syncFlowerActions();}
 function releaseClip(){audio.removeAttribute('src');audio.load();if(clipUrl)URL.revokeObjectURL(clipUrl);clipUrl=null;}
 async function playSelection(){
- const n=selected,a=srcOf(n);if(!a||!n||captureLive())return;
+ const n=selected,a=srcOf(n);if(!a||!n||captureLive()||(typeof inlineCaptureActive==='function'&&inlineCaptureActive())||(typeof captureOutputBlocked==='function'&&captureOutputBlocked()))return;
  if(playingSelectionId===n.id&&(playing||pendingPlay))return;stopWorldListening();stopScore();stopAudio();releaseClip();const source=resolveStoredInterval(a,n.id);if(!source){toast('この元録音の区間を確認できません。');return}
  const token=++playToken;pendingPlay=true;playingSelectionId=n.id;playingSelectionLabel=(notesReady?titleFor(notesState,a):a.name)+' '+selectedTime(n);syncFlowerActions();
  try{releaseClip();clipUrl=URL.createObjectURL(makeExcerpt(source.asset,source.node));audio.src=clipUrl;audioStartTask=boundedPlay(audio);await audioStartTask.promise;
@@ -1345,10 +1479,11 @@ audio.addEventListener('error',()=>{if((playing||pendingPlay)&&clipUrl&&(audio.s
 $('playBtn').addEventListener('click',playSelection);
 
 async function runAnalysis(file,plan,job){
- const opts={onProgress:updateProgress,signal:job.abort.signal,metadataBudgetBytes:plan.metadataBudgetBytes,knownHashes:plan.knownHashes};
+ const notice=(f,d)=>{if(importJob===job&&!job.abort.signal.aborted){updateProgress(f,d);importHUD.analysisProgress(f,d);}};
+ const opts={onProgress:notice,signal:job.abort.signal,metadataBudgetBytes:plan.metadataBudgetBytes,knownHashes:plan.knownHashes,previewProgress:true};
  if(typeof Worker==='undefined')return analyzeWavBlob(file,opts);
- let worker;try{worker=new Worker('./analysis-worker.mjs',{type:'module'})}catch(e){return analyzeWavBlob(file,opts)}
- const task=workerRequest(worker,{source:file,metadataBudgetBytes:plan.metadataBudgetBytes,knownHashes:plan.knownHashes},{signal:job.abort.signal,decode:m=>m?.progress!=null?{kind:'progress',progress:m.progress,detail:m.detail}:m?.error?{kind:'error',error:m.error}:m?.result?{kind:'result',value:m.result}:null,onProgress:m=>updateProgress(m.progress,m.detail)});
+ let worker;try{worker=new Worker('./m10-analysis-worker.mjs',{type:'module'})}catch(e){return analyzeWavBlob(file,opts)}
+ const task=workerRequest(worker,{source:file,metadataBudgetBytes:plan.metadataBudgetBytes,knownHashes:plan.knownHashes,previewProgress:true},{signal:job.abort.signal,decode:m=>m?.progress!=null?{kind:'progress',progress:m.progress,detail:m.detail}:m?.error?{kind:'error',error:m.error}:m?.result?{kind:'result',value:m.result}:null,onProgress:m=>notice(m.progress,m.detail)});
  return task.promise;
 }
 function updateProgress(f,d){const hashing=d?.phase==='hash';$('progressBar').style.width=(100*(hashing ? .12*(d.totalBytes?d.hashedBytes/d.totalBytes:0):.12+.88*f)).toFixed(0)+'%';setStatus(hashing?'元録音を照合しています '+(d.hashedBytes/1048576).toFixed(1)+' / '+(d.totalBytes/1048576).toFixed(1)+' MiB':'音のかけらを調べています '+d.done+' / '+d.total)}
@@ -1391,18 +1526,19 @@ async function initProject({forPendingImport=false}={}){
   storageMode=e.code==='unavailable'&&!committedCoreSnapshot?'ephemeral':'blocked';setStatus(committedCoreSnapshot?(forPendingImport?'表示の復元を確認できません。元WAVを保持したまま、もう一度この画面で保存を確かめてね。':'録音の照合は完了しましたが表示復元に失敗しました。世界のしおりで保全できます。再読み込みで確認してください。'):e.message||'端末内保存を確認できません。');
  }finally{busy=false;updateProjectBadge();if(!forPendingImport){void loadGrowthHistory();scheduleRevisionJournalCheck();}if(info.open&&!['notes','help','micro'].includes(panelKind))openInfo(panelKind);}
 }
-function cancelImport(){const j=importJob;if(!j||j.commit)return;if(j.batch)j.batch.cancelled=true;j.abort.abort();$('cancelImport').disabled=true;setStatus('観測を中断しています…');}
+function cancelImport(){const j=importJob;if(!j||j.commit)return;if(j.batch)j.batch.cancelled=true;j.abort.abort();$('cancelImport').disabled=true;setStatus('観測を中断しています…');importHUD.update({phase:'analyze',message:'観測を中断しています…'});}
 async function importFile(file,batch=null,nameHint=null,captureMetadata=null){
  const ingestedAt=Date.now();
  if(demo&&placementLens){await switchPlacement(null);if(placementLens)return IO.NOT_ADDED;}
  if(!file||busy||metaBusy||coreMutationPending()||pendingImport||storageMode==='blocked'||storageMode==='archive'||storageMode==='checking')return IO.NOT_ADDED;
- closeMicroWorld();stopScore();stopAudio();releaseClip();busy=true;updateProjectBadge();let prepared=null,committed=false,durable=false,record=null,error=null;const baseRevision=projectRevision,baseAssetOrder=[...assets.keys()],temporary=storageMode==='ephemeral';const job={abort:new AbortController(),batch,commit:false};importJob=job;$('cancelImport').hidden=false;$('cancelImport').disabled=false;
+ if(quietView)setQuietView(false);closeMicroWorld();stopScore();stopAudio();releaseClip();busy=true;updateProjectBadge();let prepared=null,committed=false,durable=false,record=null,error=null;const baseRevision=projectRevision,baseAssetOrder=[...assets.keys()],baseStorageMode=storageMode,temporary=baseStorageMode==='ephemeral';const job={abort:new AbortController(),batch,commit:false};importJob=job;$('cancelImport').hidden=false;$('cancelImport').disabled=false;
+ importHUD.begin({name:file.name||nameHint||'元録音'});if(!info.open)canvas.focus({preventScroll:true});
  try{
-  setStatus('元録音の長さと保存容量を確認しています…');
+  setStatus('元録音の長さと保存容量を確認しています…');importHUD.update({phase:'read',message:'元録音の長さと保存容量を確認しています…'});
   const plan=await preflightImport(file,{assets:[...assets.values()],meta:metaFor(),signal:job.abort.signal});
-  setStatus('WAVを観測しています…');$('progress').hidden=false;$('progressBar').style.width='0%';
+  setStatus('WAVを観測しています…');importHUD.update({phase:'analyze',done:0,total:plan.completeFragments,message:'WAVを観測しています…'});$('progress').hidden=false;$('progressBar').style.width='0%';
   let a=plan.completeFragments?await runAnalysis(file,plan,job):null;
-  if(!a||a.unobservedTailFrames>0){setStatus('短い音の粒と残余を観測しています…');a=await buildShortSource(file,a,{onProgress:updateProgress,signal:job.abort.signal})}
+  if(!a||a.unobservedTailFrames>0){setStatus('短い音の粒と残余を観測しています…');a=await buildShortSource(file,a,{onProgress:(f,d)=>{if(importJob===job&&!job.abort.signal.aborted){updateProgress(f,d);importHUD.analysisProgress(f,d,{short:true});}},signal:job.abort.signal})}
   if(job.abort.signal.aborted){const e=Error('観測を中断しました。');e.name='AbortError';throw e}if(assets.has(a.hash))throw Error('この録音は、すでにこの世界にあります。');
   if(!demo&&fragments.length+a.fragments.length>MAX_PROJECT_FRAGMENTS)throw Error('研究版は合計360個（約360秒）までの断片に対応。現在の世界は保持します。');
   record={hash:a.hash,file,name:typeof file.name==='string'&&file.name.trim()?file.name:typeof nameHint==='string'&&nameHint.trim()?nameHint:'source.wav',analysis:a,provenance:captureMetadata?.terminalVerified===false?undefined:makeSourceProvenance(a,{ingestedAt,captureMetadata})};const wasDemo=demo,candidate=fragmentRecords(record),incoming=wasDemo?candidate:[...fragments,...candidate],newGrains=grainsFor(record),incomingShort=[...shortData,...newGrains];
@@ -1413,13 +1549,25 @@ async function importFile(file,batch=null,nameHint=null,captureMetadata=null){
   const historyBefore={revision:projectRevision,sources:[...assets.keys()],rows:wasDemo?[]:fragments,grains:shortData,cals:wasDemo?{}:calByLens,shortCals:shortCalibrationByScale,appearance:appearanceVersion,style,lens};
   const proposedAssets=[...assets.values(),record];
   assertMetadataBudget(metaFor({cals:wasDemo?{}:calByLens,scale:nextScale,grainRows:incomingShort,order:names,hidden,entries:score}),proposedAssets);
-  prepared=prepareWorld(incoming,wasDemo?{}:calByLens,lens,style,hidden,appearanceVersion,{rows:incomingShort,scale:nextScale,placement:wasDemo?null:placementLens,sourceAssets:proposedAssets});
-  const m=metaFor({cals:prepared.cals,shortCals:prepared.shortCals,scale:nextScale,grainRows:incomingShort,order:names,hidden,entries:score});assertMetadataBudget(m,proposedAssets);job.commit=true;$('cancelImport').hidden=true;setStatus('録音と地図を端末に保存しています…');
-  if(storageMode==='ready'){await appendAsset(record,m,storeOptions);durable=true;projectRevision=m.revision;rememberCommittedCore(m,proposedAssets);}
+  importHUD.update({phase:'prepare',message:'音の定規を裏側で計算しています。今の庭はそのままです。'});
+  const numericBase=await prepareNumericalBase({fragments:incoming,calibration:wasDemo?{}:calByLens,rows:incomingShort,shortCals:shortCalibrationByScale,lens,scale:nextScale,hiddenSourceHashes:[...hidden],appearance:appearanceVersion,placement:wasDemo?null:placementLens,sourceMetadata:proposedAssets.map(a=>({hash:a.hash,sourceRate:a.analysis.sampleRate,frameCount:a.analysis.frameCount}))},job);
+  abortPreparation(job.abort.signal);
+  importHUD.update({phase:'prepare',message:numericBase?'新しい景色を組み立てています。今の庭はそのままです。':'端末で数値と景色を順番に準備します。'});
+  prepared=await runStagedPreparation(prepareWorldSteps(incoming,wasDemo?{}:calByLens,lens,style,hidden,appearanceVersion,{rows:incomingShort,scale:nextScale,placement:wasDemo?null:placementLens,sourceAssets:proposedAssets,numericBase}),{signal:job.abort.signal,onStage:step=>{if(importJob===job&&!job.abort.signal.aborted)importHUD.update({phase:'prepare',message:step.label});}});
+  abortPreparation(job.abort.signal);
+  const assertImportBase=()=>{
+   if(renderingHalted||storageMode!==baseStorageMode||importJob!==job||projectRevision!==baseRevision||baseAssetOrder.join('|')!==[...assets.keys()].join('|'))throw Error('世界または表示の状態が変わったため、元録音を保持して追加を中断しました。');
+  };
+  assertImportBase();
+  const m=metaFor({cals:prepared.cals,shortCals:prepared.shortCals,scale:nextScale,grainRows:incomingShort,order:names,hidden,entries:score});assertMetadataBudget(m,proposedAssets);job.commit=true;$('cancelImport').hidden=true;setStatus('録音と地図を端末に保存しています…');importHUD.update({phase:'preserve',message:temporary?'一時表示の準備中（端末保存なし）':'録音と地図を端末に保存しています…'});
+  await yieldPreparationFrame(); // no world/ledger mutation yet; cancellation boundary is closed.
+  assertImportBase(); // rendering can halt while the main thread yields.
+  if(baseStorageMode==='ready'){await appendAsset(record,m,storeOptions);durable=true;projectRevision=m.revision;rememberCommittedCore(m,proposedAssets);if(renderingHalted||storageMode!==baseStorageMode)throw Error('元録音の保存完了後、景色の表示が停止しました。');}
   if(wasDemo){resetViewHistory();demo=false;selected=null;placementBeforeView=null;placementCals.clear();placementPriorCals.clear();resetComposite();renderSelected();}
   assets.set(a.hash,record);fragments=incoming;shortData=incomingShort;hiddenSourceHashes=hidden;
   growthRecord=recordGrowth(worldBefore,prepared.growthBase||prepared.next,a.hash,batch?.record||null,performance.now(),durable?currentGrowthWitnessView(nextScale,hidden):null);
   if(batch)batch.record=growthRecord;recentImportSources=new Set(growthRecord.sources);growthBefore=null;growthMarks=false;
+  importHUD.update({phase:'commit',durable,message:durable?'保存済みの世界へ切り替えています…':'一時表示の世界へ切り替えています…'});
   commitWorld(prepared,wasDemo);if(renderingHalted)throw Error('描画停止');committed=true;if(durable){const after={revision:projectRevision,sources:names,rows:incoming,grains:incomingShort,cals:prepared.cals,shortCals:prepared.shortCals,appearance:appearanceVersion,style,lens};enqueueImportSidecars(historyBefore,after,record,candidate,newGrains);}$('sourceTag').textContent=assets.size===1?record.name:assets.size+'件の録音';
   const invalid=candidate.filter(f=>!f.valid).length;
   setStatus(candidate.length+'個の1秒のかけら・'+newGrains.length+'個の短い区間を追加'+(invalid?'（1秒比較不能 '+invalid+'）':'')+'。'+(storageMode==='ready'?' 保存済み。':' 一時モード。'));
@@ -1434,12 +1582,12 @@ async function importFile(file,batch=null,nameHint=null,captureMetadata=null){
   }else{toast(e.message||'WAVを読み込めませんでした。');setStatus((e.message||'取り込みは未完了。')+' '+importOutcomeNotice(outcome));blockStorageFailure(e);}
   committed=false;
  }
- finally{if(importJob===job)importJob=null;$('cancelImport').hidden=true;busy=false;$('file').value='';$('progress').hidden=true;updateProjectBadge();}
+ finally{if(importJob===job){importJob=null;importHUD.finish();}$('cancelImport').hidden=true;busy=false;$('file').value='';$('progress').hidden=true;updateProjectBadge();}
  const outcome=classifyImportOutcome({durable,displayed:committed,adopting:!!prepared&&adoptionStartedWorlds.has(prepared),temporary,errorCode:error?.code});
  if(pendingImport===null&&outcome===IO.TEMPORARY)setStatus(importOutcomeNotice(outcome));
  return outcome;
 }
-$('importBtn').onclick=()=>{if(worldSynth.enabled)void worldSynth.unlock();if(!busy&&!metaBusy&&!coreMutationPending()&&!['blocked','archive','checking'].includes(storageMode))openInfo('add-sound',true)};
+$('importBtn').onclick=()=>{if(captureAudioBlocked())return;if(worldSynth.enabled)void worldSynth.unlock();if(!busy&&!metaBusy&&!coreMutationPending()&&!['blocked','archive','checking'].includes(storageMode))openInfo('add-sound',true)};
 function notifyUnstartedImports(remaining){
  if(!remaining.length)return;
  const names=remaining.map(file=>file.name||'名称不明のWAV');
@@ -1489,6 +1637,7 @@ function syncExploreUI(){
  $('miniMapHint').textContent=outside?'地図を押して球を回す':'地図を押して移動（仮想位置）';
  $('nearestScenery').disabled=!world?.nodes.some(n=>n.valid&&!n.notComparable&&!n.visualUnsupported&&n.zone!=='sky');
  $('moveHint').textContent=outside?'WASD / 方向キーで球を回す':'WASD / 方向キー · ドラッグで見回す';
+ if(typeof syncAutoStrollUI==='function')syncAutoStrollUI(true);
  for(const b of $('exploreMenu').querySelectorAll('[data-explore]'))b.setAttribute('aria-pressed',String(b.dataset.explore===(sphereMode==='off'?view:sphereMode)));
  if(outside){for(const [id,name] of Object.entries({forward:'北側を見渡す',back:'南側を見渡す',left:'左側を見渡す',right:'右側を見渡す'}))$(id).setAttribute('aria-label',name)}
  else for(const [id,name] of Object.entries({forward:'前へ歩く',back:'後ろへ歩く',left:'左へ移動',right:'右へ移動'}))$(id).setAttribute('aria-label',name);
@@ -1512,6 +1661,9 @@ $('nearestScenery').onclick=()=>{
  guideTo(n.id,false,'nearby');lastMapRender=0;frameGovernor.invalidate();canvas.focus({preventScroll:true});
 };
 function setQuietView(on){
+ if(on&&typeof stopAutoStroll==='function')stopAutoStroll('context-changed');
+ if(on&&inlineCaptureActive()){toast('録音中は停止ボタンを表示します。');return;}
+ if(on&&importJob){toast('観測中は進捗と中断ボタンを表示します。');return;}
  quietView=!!on;menuCoordinator.closeAll();clearWorldviewFrame();closeWorldview();if(quietView){closeDirectBloom();closeRecurrencePair();echoOverlay?.clear();}cancelLanding();closeExplore();keys.clear();pressed.clear();pointerMap.clear();
  document.documentElement.dataset.quietScene=quietView?'true':'false';$('quietSceneControls').hidden=!quietView;
  if(!quietView)stopWorldListening();
@@ -1528,7 +1680,7 @@ function syncQuietControls(){
  $('quietStop').disabled=!(worldSynth.enabled||worldListenPlayer||scoreState.playing||scoreState.pending||playing||pendingPlay);
 }
 $('quietSound').onclick=()=>{
- if(!quietView||!soundmapPlan().measured)return;
+ if(captureAudioBlocked()||!quietView||!soundmapPlan().measured)return;
  stopWorldListening();stopScore();stopAudio();releaseClip();worldSynth.setEnabled(true);void worldSynth.unlock();syncQuietControls();
 };
 $('quietScore').onclick=()=>{stopWorldListening();startScore(0);syncQuietControls()};
@@ -1595,12 +1747,13 @@ async function landAt(x,y){
  const landed=await saveViewChange(()=>{setSphereMode('inside',false);landingBefore=before;camera.fov=70;Object.assign(sphereControls,{lon:p.lon,lat:p.lat,heading:0,pitch:-.16});sphereCameraPose(camera,'inside',sphereControls,terrain);updateView()});
  finishViewMove(token,landed===true&&sphereMode==='inside');if(sphereMode!=='inside'){landingBefore=null;syncExploreUI();}else{canvas.focus({preventScroll:true});toast(p.terrainHit||(terrain?.userData.supportAt(p.x,p.z)??0)>.006?'ここから散歩を始めます。':'未観測の場所です。仮想の海面から見渡します。');}
 }
-function setExploreOpen(open){menuCoordinator.set('exploreMenu',open);if(open){keys.clear();pressed.clear();}}
+function setExploreOpen(open){menuCoordinator.set('exploreMenu',open);if(open){pauseAutoStroll();keys.clear();pressed.clear();syncAutoStrollUI();}}
 function closeExplore(){setExploreOpen(false);}
 $('viewBtn').setAttribute('aria-controls','exploreMenu');$('viewBtn').setAttribute('aria-expanded','false');
 $('viewBtn').addEventListener('click',()=>{closeWorldview();cancelLanding();setExploreOpen($('exploreMenu').hidden);keys.clear();pressed.clear()});
 $('closeExplore').onclick=()=>{closeExplore();$('viewBtn').focus({preventScroll:true})};
 $('exploreSpeed').onchange=e=>{walkSpeed=Number(e.target.value)||1};
+$('autoStrollStart').onclick=startAutoStroll;$('autoStrollPause').onclick=()=>{if(autoStrollRunning())pauseAutoStroll();else resumeAutoStroll();};$('autoStrollStop').onclick=()=>stopAutoStroll();
 $('exploreMenu').querySelectorAll('[data-explore]').forEach(b=>b.onclick=()=>{const mode=b.dataset.explore;closeExplore();if(mode===modeOf(viewState())){canvas.focus({preventScroll:true});return;}const token=beginViewMove('explore');void saveViewChange(()=>{
  navigateExplore(mode);
  }).then(ok=>finishViewMove(token,ok));canvas.focus({preventScroll:true})});
@@ -1885,7 +2038,7 @@ function renderMacros(){
 function stopWholeShort(){if(wholeShortPlaying){wholeShortPlaying=false;stopAudio();releaseClip();}}
 function cancelWholeShort(){wholeShortSession.cancel();stopWholeShort()}
 async function playWholeShort(blob){
- if(locked()||panelKind!=='whole-short'||!info.open)return;
+ if(captureAudioBlocked()||locked()||panelKind!=='whole-short'||!info.open)return;
  stopWholeShort();stopScore();stopAudio();releaseClip();
  const token=++playToken;pendingPlay=true;wholeShortPlaying=true;
  try{clipUrl=URL.createObjectURL(blob);audio.src=clipUrl;audioStartTask=boundedPlay(audio);await audioStartTask.promise;if(token!==playToken)return;audioStartTask=null;pendingPlay=false;playing=true;}
@@ -2121,10 +2274,79 @@ function renderAddSound(){
  body.append(create('p','録音した音を加えると、今の世界が少しずつ育ちます。元の録音は置き換えません。'));
  const tile=create('div',null,'info-card');tile.append(create('b','手元にある音'),create('p','WAVファイルを選んで、元の音と観測を端末に保存。','note'),panelButton('WAVファイルを選ぶ',()=>{info.close();$('file').click()},busy||metaBusy||['checking','blocked','archive'].includes(storageMode)));body.append(tile);
  const mic=create('div',null,'info-card');mic.append(create('b','いま、その場所の音'),create('p','開始ボタンを押した時だけマイクを使う試験版。最大'+CAPTURE_MAX_SECONDS+'秒（残り容量に応じて短縮）、録音後に保存か追加を選べます。','note'),panelButton(captureResult?'未追加の録音を確認':'その場で音を録る（試験版）',()=>openInfo('capture')));body.append(mic);
+ const walkCard=create('div',null,'info-card');walkCard.append(create('b','散歩しながら録音'),create('p','今の庭を歩きながら、録音と端末保全を並行します。標準2分、10分は実験。確定した観測は独立した小庭に表示します。公式世界にはまだ追加しません。','note'),panelButton('歩きながら音を録る（試験）',()=>openInfo('live-inline',true),!inlineCaptureCanStart()));body.append(walkCard);
+ const liveCard=create('div',null,'info-card');liveCard.append(create('b','長い音を保全する（M10実験室）'),create('p','録音と端末保全を分けて確認する独立試験です。標準2分・10分は明示同意の実験。ここではまだ世界へ追加しません。','note'),panelButton('長時間録音の試験室を開く',()=>{if(inlineCaptureActive())return;silenceCaptureAudio();window.open('./m10-live-lab.html','_blank','noopener,noreferrer')},captureLive()||!!captureResult||captureAdding||busy||metaBusy||!!pendingImport));body.append(liveCard);
  const recoveryCard=create('div',null,'info-card');recoveryCard.append(create('b','録音の保全試験室（別ページ・任意）'),create('p','通常の録音とは別の試験です。途中で止まっても端末に確定できた原PCMだけを保存。実iPhone未検証。','note'),panelButton('保全試験室を開く',()=>{window.open('./recovery-capture.html','_blank','noopener,noreferrer')},captureLive()||!!captureResult||captureAdding||busy||metaBusy));body.append(recoveryCard);
  captureDiagnosticsPanel?.destroy();captureDiagnosticsPanel=mountCaptureDiagnostics(body,{getContext:()=>({assets:[...assets.values()],meta:metaFor()}),blocked:()=>busy||metaBusy||captureLive()||storageMode==='checking'||storageMode==='blocked'||storageMode==='archive'});
 }
 function captureLive(){return ['requesting','recording','stopping'].includes(captureState.status);}
+function inlineCaptureActive(){return typeof inlineCapture!=='undefined'&&!!inlineCapture?.active;}
+function inlineCaptureBlocked(){return typeof inlineCapture!=='undefined'&&!!(inlineCapture?.active||inlineCapture?.closePending);}
+function captureOutputBlocked(){return typeof captureOutputFence!=='undefined'&&!!captureOutputFence;}
+function captureAudioBlocked(){return captureLive()||inlineCaptureActive()||(typeof captureOutputBlocked==='function'&&captureOutputBlocked());}
+function captureOutputOwned(owner){return typeof captureOutputFence!=='undefined'&&captureOutputFence?.owner===owner;}
+function fenceMedia(media){
+ const f=captureOutputFence;if(!f)return;
+ if(!f.media.has(media))f.media.set(media,media.muted);
+ media.muted=true;
+}
+function acquireCaptureOutput(owner){
+ if(captureOutputFence||!['short','inline'].includes(owner))return false;
+ const f={owner,deadline:Infinity,started:false,media:new Map(),timer:null};captureOutputFence=f;
+ try{
+  if(typeof worldSynth.isolateOutput!=='function')throw Error('再生出力を停止できません。');
+  const receipt=worldSynth.isolateOutput();
+  if(!receipt||receipt.isolated!==true||!Number.isFinite(receipt.settleMs)||receipt.settleMs<0)throw Error('再生出力の停止を確認できません。');
+  for(const media of document.querySelectorAll('audio,video'))fenceMedia(media);
+  silenceCaptureAudio();
+  const settleMs=Math.max(500,receipt.settleMs);f.deadline=performance.now()+settleMs;
+  f.timer=setTimeout(()=>{if(captureOutputFence===f){if(owner==='short')updateCapturePanel();else inlineCapture?.refreshGate();}},settleMs+5);
+  updateProjectBadge();return {settleMs};
+ }catch(e){releaseCaptureOutput(owner);toast(e.message||'再生出力を停止できません。');return false;}
+}
+function releaseCaptureOutput(owner){
+ if(!captureOutputOwned(owner))return false;
+ const f=captureOutputFence;captureOutputFence=null;clearTimeout(f.timer);
+ // No automatic playback or synth re-enable. Restore mute preferences only
+ // after stopping every element again; preserve any initially muted element.
+ for(const [media,wasMuted] of f.media){try{media.pause();if(media.paused)media.muted=wasMuted;}catch{}}
+ try{worldSynth.releaseOutput();}catch{}
+ updateProjectBadge();return true;
+}
+function captureOutputReady(owner){return captureOutputOwned(owner)&&performance.now()>=captureOutputFence.deadline&&!document.hidden;}
+function prepareShortCapture(){
+ if(!captureAvailable()||captureLive()||captureOutputBlocked())return;
+ acquireCaptureOutput('short');updateCapturePanel();
+}
+function cancelShortPreparation(){if(captureOutputOwned('short')&&!captureOutputFence.started){releaseCaptureOutput('short');updateCapturePanel();}}
+function finishShortOutput(){if(captureOutputOwned('short')&&captureOutputFence.started&&!captureLive()&&localCapture.canStart)releaseCaptureOutput('short');}
+function shortCaptureReady(){return captureOutputReady('short');}
+function prepareInlineOutput(){if(!inlineCaptureCanStart())return false;return acquireCaptureOutput('inline');}
+function releaseInlineOutput(){releaseCaptureOutput('inline');}
+function inlineCaptureCanStart(){
+ return !!inlineCapture&&!inlineCaptureBlocked()&&!captureLive()&&(!captureOutputBlocked()||captureOutputOwned('inline'))&&captureSupported()&&localCapture.canStart&&!busy&&!metaBusy&&!coreMutationPending()&&!pendingImport&&!pendingImportBusy&&!captureAdding&&!captureResult&&!quietView&&!['checking','blocked','archive'].includes(storageMode);
+}
+function silenceCaptureAudio(){
+ // Stop pending starts as well as already-playing channels before requesting mic.
+ worldSynth.setEnabled(false);worldSynth.quiet();stopM8Ear();stopWorldListening();stopWholeShort();stopScore();stopAudio();releaseClip();
+ for(const media of document.querySelectorAll('audio,video'))media.pause();
+}
+function inlineActiveChanged(active){
+ if(active){if(!busy){busy=true;inlineBusyOwned=true;}}
+ else if(inlineBusyOwned){inlineBusyOwned=false;busy=false;}
+ updateProjectBadge();syncQuietControls();frameGovernor.invalidate();
+}
+function beforeInlineStart(){
+ if(!inlineBusyOwned||!busy||!inlineCaptureActive()||captureLive()||!localCapture.canStart||metaBusy||coreMutationPending()||pendingImport||captureAdding||captureResult||quietView)return false;
+ if(typeof captureOutputReady==='function'&&!captureOutputReady('inline'))return false;
+ if(typeof captureOutputFence!=='undefined'&&captureOutputFence)captureOutputFence.started=true;
+ // Legacy standalone extractor lacks the output-preparation controller.
+ if(typeof captureOutputReady!=='function')silenceCaptureAudio();return true;
+}
+function inlineCaptureStarted(){
+ if(info.open&&panelKind==='live-inline')info.close();
+ keys.clear();pressed.clear();canvas.focus({preventScroll:true});frameGovernor.invalidate();
+}
 function requestCloseInfo(){
  if(panelKind==='capture'&&captureLive()){const w=$('captureWarning');if(w){w.hidden=false;w.textContent='録音中です。音を残すなら「録音を終了」、取り消すなら「中断して破棄する」を選んでね。';}return;}
  info.close();
@@ -2146,11 +2368,13 @@ function captureBudget(){
  return {maxSeconds:Math.max(0,seconds),maxBytes:Math.max(0,Math.floor(bytes))};
 }
 function captureSupported(){return !!(window.isSecureContext&&navigator.mediaDevices?.getUserMedia&&(window.AudioContext||window.webkitAudioContext)&&window.AudioWorkletNode);}
-function captureAvailable(){const b=captureBudget();return !pendingImport&&captureSupported()&&localCapture.canStart&&!coreMutationPending()&&!busy&&!metaBusy&&!captureAdding&&!captureResult&&!['checking','blocked','archive'].includes(storageMode)&&assets.size<360&&b.maxSeconds>0&&b.maxBytes>1024;}
+function captureAvailable(){const b=captureBudget();return !inlineCaptureBlocked()&&(typeof captureOutputBlocked!=='function'||!captureOutputBlocked()||captureOutputOwned('short'))&&!pendingImport&&captureSupported()&&localCapture.canStart&&!coreMutationPending()&&!busy&&!metaBusy&&!captureAdding&&!captureResult&&!['checking','blocked','archive'].includes(storageMode)&&assets.size<360&&b.maxSeconds>0&&b.maxBytes>1024;}
 function clearCaptureResult(){
  if(captureUrl){URL.revokeObjectURL(captureUrl);captureUrl=null;}captureResult=null;captureNotice='';captureImportOutcome=null;captureDiscardArmed=false;captureLiveDiscardArmed=false;captureAddAfter=captureDiscardAfter=captureLiveDiscardAfter=0;captureState={status:'idle'};liveGarden.finish(false);updateCapturePanel();
 }
 function updateCapturePanel(){
+ if(typeof finishShortOutput==='function')finishShortOutput();
+ if(typeof inlineCapture!=='undefined')inlineCapture?.refreshGate();
  $('pendingCaptureBtn').hidden=!captureResult;$('pendingCaptureBtn').disabled=busy||metaBusy||captureAdding;
  if(panelKind!=='capture'||!info.open&&!$('captureStatus'))return;const el=$('captureStatus');if(!el)return;
  const st=captureState,live=captureLive(),b=captureBudget(),now=performance.now();
@@ -2158,7 +2382,12 @@ function updateCapturePanel(){
  const msg=captureAdding?'録音を世界に追加しています…':captureResult?(captureNotice||'録音を保持しています。まだ世界には追加していません。'):st.status==='requesting'?'マイクの許可を待っています…':st.status==='recording'?'録音中 · '+(st.duration||0).toFixed(2)+'秒':st.status==='stopping'?'録音の終了を確認しています…':st.error||(!localCapture.canStart?(localCapture.closeIssue||'前の録音を終了処理しています…'):!captureSupported()?'このブラウザでは端末録音が利用できません。WAV追加をご利用ください。':'まだマイクは使っていません。');
  el.textContent=msg+(captureResult&&localCapture.closeIssue?' '+localCapture.closeIssue:'');el.dataset.captureState=st.status;
  $('captureMeter').value=captureResult?captureResult.metadata.duration:(st.duration||0);$('captureMeter').max= Math.max(1,b.maxSeconds);
- $('captureStart').disabled=live||!captureAvailable();$('captureStop').disabled=st.status!=='recording';
+ const prepared=typeof captureOutputOwned==='function'&&captureOutputOwned('short'),ready=typeof shortCaptureReady!=='function'||shortCaptureReady();
+ const prepButton=$('capturePrepare'),releaseButton=$('capturePrepareCancel'),prepStatus=$('capturePrepareStatus');
+ if(prepButton){prepButton.hidden=live||!!captureResult||prepared;prepButton.disabled=!captureAvailable();}
+ if(releaseButton){releaseButton.hidden=live||!!captureResult||!prepared;releaseButton.disabled=live||!prepared;}
+ if(prepStatus)prepStatus.textContent=prepared?(ready?'再生出力停止済み。開始を押すとマイクを使います。':'再生出力停止後の待機中…'):'準備で再生出力を止めます。外部・室内の音は録音されます。';
+ $('captureStart').disabled=live||!captureAvailable()||!ready;$('captureStop').disabled=st.status!=='recording';
  $('captureCancel').disabled=!live||captureAdding||waitingLiveDiscard;$('captureCancel').textContent=waitingLiveDiscard?'中断・破棄の確認中…':captureLiveDiscardArmed?'本当に録音を中断して破棄する':'中断して破棄する';$('captureReady').hidden=!captureResult;
  $('captureAdd').disabled=reviewingResult||coreMutationPending()||!captureResult||!!pendingImport||!!captureImportOutcome&&captureImportOutcome!==IO.NOT_ADDED||busy||metaBusy||captureAdding||['checking','blocked','archive'].includes(storageMode);
  $('captureDiscard').disabled=!captureResult||captureAdding||!!pendingImport||waitingReadyDiscard;$('captureDiscard').textContent=waitingReadyDiscard?'破棄の確認中…':captureDiscardArmed?'本当に手元の録音を手放す':captureImportOutcome===IO.TEMPORARY?'この画面の元WAVの控えを閉じる':'この未追加録音を破棄';$('captureUndoDiscard').hidden=!captureDiscardArmed;$('captureSave').disabled=!captureResult||captureAdding;
@@ -2169,7 +2398,8 @@ function updateCapturePanel(){
  syncFlowerActions();updateViewHistoryUI();
 }
 function startLocalRecording(){
- if(!captureAvailable())return;
+ if(!captureAvailable()||(typeof shortCaptureReady==='function'&&!shortCaptureReady()))return;
+ if(typeof captureOutputFence!=='undefined'&&captureOutputFence)captureOutputFence.started=true;
  captureLiveDiscardArmed=false;captureLiveDiscardAfter=0;stopM8Ear();stopWorldListening();stopScore();stopAudio();releaseClip();captureState={status:'requesting'};updateCapturePanel();liveGarden.start();void localCapture.start(captureBudget());
 }
 function downloadCapture(){
@@ -2189,7 +2419,9 @@ function renderCapture(){
  if(storageMode==='ephemeral')body.append(create('p','この端末では永続保存できません。録音を手元に残すため、世界へ追加する前に元WAVを保存してね。','note'));
  const card=create('div',null,'info-card capture-panel'),st=create('p');st.id='captureStatus';st.setAttribute('role','status');const meter=create('progress');meter.id='captureMeter';meter.max=CAPTURE_MAX_SECONDS;meter.value=0;meter.setAttribute('aria-label','録音済みの秒数');
  const d=create('p',null,'note');d.id='captureDetails';const warning=create('p',null,'note');warning.id='captureWarning';warning.hidden=true;warning.setAttribute('role','alert');card.append(st,meter,d,warning);const garden=create('div',null,'info-card capture-garden');garden.id='captureGarden';card.append(garden);drawLiveGarden(garden,liveGarden.getState());
- const buttons=create('div',null,'score-controls');buttons.append(panelButton('● 録音を開始',startLocalRecording,!captureAvailable(),'captureStart'),panelButton('■ 録音を終了',()=>localCapture.stop(),true,'captureStop'),panelButton('中断して破棄する',requestDiscardLiveCapture,true,'captureCancel'));card.append(buttons);
+ const prepStatus=create('p','準備で再生出力を止めます。外部・室内の音は録音されます。','note');prepStatus.id='capturePrepareStatus';prepStatus.setAttribute('role','status');card.append(prepStatus);
+ const prepButtons=create('div',null,'score-controls');prepButtons.append(panelButton('録音の準備',prepareShortCapture,!captureAvailable(),'capturePrepare'),panelButton('準備解除',cancelShortPreparation,true,'capturePrepareCancel'));card.append(prepButtons);
+ const buttons=create('div',null,'score-controls');buttons.append(panelButton('● 録音を開始',startLocalRecording,!captureAvailable()||!shortCaptureReady(),'captureStart'),panelButton('■ 録音を終了',()=>localCapture.stop(),true,'captureStop'),panelButton('中断して破棄する',requestDiscardLiveCapture,true,'captureCancel'));card.append(buttons);
  const ready=create('div',null,'capture-ready');ready.id='captureReady';ready.append(create('b','録れた音をどうする？'),create('p','「世界へ追加」を押すまで観測台帳に保存しません。ページを再読込・終了すると、この未追加の録音は失われます。先に元WAVを保存できます。','note'),panelButton('世界へ追加',()=>void addCapture(),true,'captureAdd'),panelButton('元WAVを端末へ保存',downloadCapture,true,'captureSave'),panelButton('この未追加録音を破棄',requestDiscardCapture,true,'captureDiscard'),panelButton('破棄しない',()=>{captureDiscardArmed=false;updateCapturePanel()},false,'captureUndoDiscard'));card.append(ready);
  if(pendingImport)card.append(panelButton('この画面で保存を確かめる',()=>openInfo('import-recovery'),pendingImportBusy));
  body.append(card,create('p','入力の時刻・チャンネルが変化した場合は、途切れる前までの連続区間だけを保持し、欠けた部分は補いません。画面を離れたりマイクが切断された場合は、安全のため中断することがあります。録音できない場合は今まで通りWAV追加を使えます。周囲の人のプライバシーにも配慮してね。','note'),panelButton('録音の層へ戻る',()=>openInfo('layers'),false,'captureBack'));
@@ -2360,7 +2592,7 @@ async function editScore(next){
 function addSelected(){if(selected&&srcOf(selected)){void editScore([...score,selected.id]);}}
 function startScore(index=0){
  if(typeof worldSynth!=='undefined')worldSynth.quiet();
- if(!score.length||busy||metaBusy||storageMode==='archive')return;stopAudio();releaseClip();stopScore();
+ if((typeof captureAudioBlocked==='function'&&captureAudioBlocked())||!score.length||busy||metaBusy||storageMode==='archive')return;stopAudio();releaseClip();stopScore();
  preScoreMotion={animate:animateWorld,m7:m7Active(),phase,hold:m7HoldElapsed,appearance:appearanceVersion,scale:worldScale};
  animateWorld=false;if(m7Active())completeM7ScoreView();
  scoreAudio.muted=scoreMuted;if(info.open)info.close();void scorePlayer.play(score.slice(),index);
@@ -2395,7 +2627,7 @@ function renderWorldListening(){
  const synthesis=soundmapPlan();
  const synthCard=create('div',null,'info-card');synthCard.append(create('b','地形の音（合成）'),create('p','育った空・大地と、表示中の録音の観測値を重ねて新しい響きにします。散歩する場所によって響きも変わります。元録音ではなく、地図の造形を聴くための合成音です。'));
  const gainLabel=create('label',null,'world-listen-strength'),gainSl=create('input');gainSl.type='range';gainSl.min='0';gainSl.max='1';gainSl.step='.05';gainSl.value=String(worldSynth.volume);gainSl.setAttribute('aria-label','地形の音の音量');gainSl.oninput=()=>worldSynth.setVolume(Number(gainSl.value));gainLabel.append(create('b','合成音の音量'),gainSl);synthCard.append(gainLabel);
- synthCard.append(panelButton('♫ 地形の音で散歩する',()=>{worldSynth.setEnabled(true);void worldSynth.unlock();info.close();},!synthesis.measured),panelButton('合成音をWAVで保存（12秒）',async()=>{if(!synthesis.measured)return;try{const wav=await renderWorldSynthesisWav(synthesis,{volume:worldSynth.volume});const u=URL.createObjectURL(wav),a=document.createElement('a');a.href=u;a.download='Soundrium-terrain-synthesis.wav';a.click();setTimeout(()=>URL.revokeObjectURL(u),1500);toast('地形の合成音を保存しました。元録音はそのままです。');}catch(e){toast(e.message||'合成音の保存に失敗しました。');}},!synthesis.measured));
+ synthCard.append(panelButton('♫ 地形の音で散歩する',()=>{if(captureAudioBlocked())return;worldSynth.setEnabled(true);void worldSynth.unlock();info.close();},!synthesis.measured),panelButton('合成音をWAVで保存（12秒）',async()=>{if(!synthesis.measured)return;try{const wav=await renderWorldSynthesisWav(synthesis,{volume:worldSynth.volume});const u=URL.createObjectURL(wav),a=document.createElement('a');a.href=u;a.download='Soundrium-terrain-synthesis.wav';a.click();setTimeout(()=>URL.revokeObjectURL(u),1500);toast('地形の合成音を保存しました。元録音はそのままです。');}catch(e){toast(e.message||'合成音の保存に失敗しました。');}},!synthesis.measured));
  synthCard.append(create('p',synthesis.measured?synthesis.sourceCount+'層・'+synthesis.measured+'観測地点の響きを合成。':'実録音を加えると地形の音が育ちます。','note'));body.append(synthCard);
  body.append(create('p','世界の音色の地図を、耳でも辿る実験です。元音は保持したまま、今の景色に対応した編集を試聴できます。'));
  if(demo||worldScale!==1000||placementLens||!world||!mixedAppearance(appearanceVersion)||['checking','archive','blocked'].includes(storageMode)){
@@ -2439,7 +2671,7 @@ function renderWorldListening(){
  body.append(panelButton('自分で並べる原音の譜面へ',()=>openInfo('score')));
 }
 function startWorldListening(mode,fromQuiet=false){
- if((fromQuiet?!quietView:!info.open||panelKind!=='world-listening')||!worldListenEntries.length||busy||metaBusy||['checking','archive','blocked'].includes(storageMode))return;
+ if(captureAudioBlocked()||(fromQuiet?!quietView:!info.open||panelKind!=='world-listening')||!worldListenEntries.length||busy||metaBusy||['checking','archive','blocked'].includes(storageMode))return;
  const entries=worldListenEntries.slice();
  stopScore();stopAudio();releaseClip();stopWorldListening();worldListenEntries=entries;
  const edits=new Map(entries.map(e=>[e.id,e]));
@@ -2944,7 +3176,7 @@ function renderGrowth(){
  if(growthBefore&&!unifiedNavigation)body.append(panelButton('もとの視点に戻る',()=>{info.close();restoreViewState()}));
  body.append(panelButton('今回の案内を閉じる',()=>{growthRecord=null;growthBefore=null;updateGrowthBadge();info.close()}));
 }
-function syncMicroAudio(){const b=$('microListen');if(b){b.textContent=microAudio?'短窓の再生を停止':'選んだ短窓の原音を聴く';b.disabled=!microSelected}}
+function syncMicroAudio(){const b=$('microListen');if(b){b.textContent=microAudio?'短窓の再生を停止':'選んだ短窓の原音を聴く';b.disabled=!microSelected||captureAudioBlocked()}}
 function cancelMicro(refresh=false){
  const job=microJob;microJob=null;microSerial++;if(job){job.abort?.abort();job.worker?.terminate();}
  if(microAudio){stopAudio();releaseClip();}
@@ -2994,6 +3226,7 @@ function microRank(){
  syncMicroAudio();
 }
 async function playMicroSelection(){
+ if(captureAudioBlocked())return;
  if(microAudio){stopAudio();releaseClip();return}
  const parent=selected,asset=srcOf(parent),result=readMicroCache(parent),child=microSelected;
  if(!parent||!asset||!result||!child)return;
@@ -3185,6 +3418,10 @@ function renderGuide(){
  guidePanel.playing(playing||pendingPlay,playingSelectionId);
 }
 function openInfo(kind,fromUser=false){
+ if(typeof pauseAutoStroll==='function')pauseAutoStroll();
+ if(inlineCaptureActive()){toast('録音中は停止ボタンから録音を終えてね。');return;}
+ if(panelKind==='live-inline')inlineCapture?.closePreparation();
+ if(panelKind==='capture'&&kind!=='capture'&&typeof cancelShortPreparation==='function')cancelShortPreparation();
  if(kind!=='import-recovery'&&pendingImport)pendingImport.leaveArmedAt=null;
  const panelToken=(fromUser||explicitPanelNav>0)&&(!info.open||panelKind!==kind)?beginViewMove('panel'):null;let panelSucceeded=false;try{
  menuCoordinator.closeAll();keys.clear();pressed.clear();m8PanelToken++;
@@ -3201,12 +3438,12 @@ function openInfo(kind,fromUser=false){
  if(panelKind==='capture'&&kind!=='capture'&&captureLive()){requestCloseInfo();return;}if(kind!=='capture'){captureDiscardArmed=false;capturePrimaryUI=null;}if(panelKind==='reobserve'&&kind!=='reobserve')cancelReobserve();
  if(commonObserverPanel){commonObserverPanel.destroy();commonObserverPanel=null;}
  if(observerProbePanel){observerProbePanel.destroy();observerProbePanel=null;}
- if(traversalPanel){traversalPanel.destroy();traversalPanel=null;}if(notesPanelEditor){notesPanelEditor.destroy();notesPanelEditor=null;}if(panelKind==='micro'&&kind!=='micro')cancelMicro(false);if(microView){microView.destroy();microView=null;}closeListeningExport();panelKind=kind;if(guidePanel){guidePanel.destroy();guidePanel=null;}$('infoTitle').textContent=kind==='guide'?'ワールドガイド':kind==='m8-details'?'似ている音の記録':kind==='m8-path'?'道を譜面に':kind==='m8-ear'?'耳で比べる':kind==='m8-bridge'?'育つ橋':kind==='m8-grains'?'時間の粒':kind==='traversal'?'音のつながりを辿る':kind==='roots'?'関係の根と周期候補の節':kind==='contradictions'?'二つの定規の違い':kind==='common-observer'?'共通帯域・直接観測':kind==='observer-probe'?'元音の追加観測':kind==='living-branch'?'Living表示枝':kind==='experiment-garden'?'育て方の実験庭':kind==='reobserve'?'元音の再観測':kind==='recipe'?'この音の景色':kind==='worldview-points'?'重なる観測点':kind==='scenery'?'景色のしおり':kind==='help'?'世界の歩き方':kind==='layers'?'録音の層':kind==='add-sound'?'音を追加':kind==='capture'?'その場で音を録る':kind==='import-recovery'?'録音の保存確認':kind==='score'?'世界の譜面':kind==='world-listening'?'世界を聴く':kind==='growth'?'どこが育った？':kind==='history'?'成長の年輪':kind==='lod'?'群落の音':kind==='lod-list'?'遠景の群落':kind==='backup'?'世界のしおり':kind==='compare'?'音の定規':kind==='appearance'?'世界の造形':kind==='micro'?'音の顕微鏡':kind==='whole-short'?'録音全体の短い音':kind==='grain'?'粒の庭':kind==='macro'?'時間の地層と樹冠':kind==='clusters'?'同じ場所に重なる音':kind==='real-visits'?'実訪問の確認':kind==='notes'?'録音のメモ帳':kind==='stereo'?'左右の音を観測':kind==='placement'||kind==='inspect'&&placementLens?'別の観測地図':'観測室';body.replaceChildren();
+ if(traversalPanel){traversalPanel.destroy();traversalPanel=null;}if(notesPanelEditor){notesPanelEditor.destroy();notesPanelEditor=null;}if(panelKind==='micro'&&kind!=='micro')cancelMicro(false);if(microView){microView.destroy();microView=null;}closeListeningExport();panelKind=kind;if(guidePanel){guidePanel.destroy();guidePanel=null;}$('infoTitle').textContent=kind==='guide'?'ワールドガイド':kind==='m8-details'?'似ている音の記録':kind==='m8-path'?'道を譜面に':kind==='m8-ear'?'耳で比べる':kind==='m8-bridge'?'育つ橋':kind==='m8-grains'?'時間の粒':kind==='traversal'?'音のつながりを辿る':kind==='roots'?'関係の根と周期候補の節':kind==='contradictions'?'二つの定規の違い':kind==='common-observer'?'共通帯域・直接観測':kind==='observer-probe'?'元音の追加観測':kind==='living-branch'?'Living表示枝':kind==='experiment-garden'?'育て方の実験庭':kind==='reobserve'?'元音の再観測':kind==='recipe'?'この音の景色':kind==='worldview-points'?'重なる観測点':kind==='scenery'?'景色のしおり':kind==='help'?'世界の歩き方':kind==='layers'?'録音の層':kind==='add-sound'?'音を追加':kind==='capture'?'その場で音を録る':kind==='live-inline'?'歩きながら音を録る':kind==='import-recovery'?'録音の保存確認':kind==='score'?'世界の譜面':kind==='world-listening'?'世界を聴く':kind==='growth'?'どこが育った？':kind==='history'?'成長の年輪':kind==='lod'?'群落の音':kind==='lod-list'?'遠景の群落':kind==='backup'?'世界のしおり':kind==='compare'?'音の定規':kind==='appearance'?'世界の造形':kind==='micro'?'音の顕微鏡':kind==='whole-short'?'録音全体の短い音':kind==='grain'?'粒の庭':kind==='macro'?'時間の地層と樹冠':kind==='clusters'?'同じ場所に重なる音':kind==='real-visits'?'実訪問の確認':kind==='notes'?'録音のメモ帳':kind==='stereo'?'左右の音を観測':kind==='placement'||kind==='inspect'&&placementLens?'別の観測地図':'観測室';body.replaceChildren();
  if(kind==='guide')renderGuide();else if(kind==='m8-details')renderM8Details();else if(kind==='m8-path')renderM8Path();else if(kind==='m8-ear')renderM8Ear();else if(kind==='m8-bridge')renderM8Bridge();else if(kind==='m8-grains')renderM8Grains();else if(kind==='whole-short')renderWholeShortPanel();else if(kind==='traversal')renderTraversal();else if(kind==='roots')renderRoots();else if(kind==='contradictions')renderContradictions();else if(kind==='common-observer')renderCommonObserver();else if(kind==='observer-probe')renderObserverProbe();else if(kind==='living-branch')renderLivingBranch();else if(kind==='experiment-garden')renderExperimentGarden();else if(kind==='reobserve')renderReobserve();else if(kind==='worldview-points')renderWorldviewHits();else if(kind==='recipe'){
   if(!selected)body.append(create('p','景色に触れて一つの音を選んでね。'));
   else if(worldScale!==1000||selected.shortOnly)renderGrains();
   else {body.append(panelButton('この形の理由を、やさしく読む',()=>openGuide('form')));renderRecipeCardFor(selected);body.append(panelButton('音のつながりを辿る',()=>openInfo('traversal')));body.append(panelButton('観測室でさらに詳しく見る',()=>openInfo('inspect')));if(srcOf(selected))body.append(panelButton('顕微鏡で1秒をひらく',()=>{microError=null;openInfo('micro')}));}
- }else if(kind==='scenery')renderScenery();else if(kind==='layers')renderLayers();else if(kind==='add-sound')renderAddSound();else if(kind==='capture')renderCapture();else if(kind==='import-recovery')renderImportRecovery();else if(kind==='world-listening')renderWorldListening();else if(kind==='score')renderScore();else if(kind==='growth')renderGrowth();else if(kind==='history')renderHistory();else if(kind==='lod')renderLodGroup();else if(kind==='lod-list')renderLodList();else if(kind==='backup')renderBackup();else if(kind==='compare')renderCompare();else if(kind==='appearance')renderAppearance();else if(kind==='micro')renderMicro();else if(kind==='macro')renderMacros();else if(kind==='clusters')renderClusters();else if(kind==='real-visits')renderRealVisits();else if(kind==='notes')renderNotes();else if(kind==='stereo')renderStereo();else if(kind==='placement'||kind==='inspect'&&placementLens)renderPlacement();else if(kind==='grain'||kind==='inspect'&&worldScale!==1000)renderGrains();else if(kind==='help'){
+ }else if(kind==='scenery')renderScenery();else if(kind==='layers')renderLayers();else if(kind==='add-sound')renderAddSound();else if(kind==='capture')renderCapture();else if(kind==='live-inline'){if(inlineCapture)inlineCapture.openPreparation(body);else body.append(create('p','録音保全機能を準備できません。','note'));}else if(kind==='import-recovery')renderImportRecovery();else if(kind==='world-listening')renderWorldListening();else if(kind==='score')renderScore();else if(kind==='growth')renderGrowth();else if(kind==='history')renderHistory();else if(kind==='lod')renderLodGroup();else if(kind==='lod-list')renderLodList();else if(kind==='backup')renderBackup();else if(kind==='compare')renderCompare();else if(kind==='appearance')renderAppearance();else if(kind==='micro')renderMicro();else if(kind==='macro')renderMacros();else if(kind==='clusters')renderClusters();else if(kind==='real-visits')renderRealVisits();else if(kind==='notes')renderNotes();else if(kind==='stereo')renderStereo();else if(kind==='placement'||kind==='inspect'&&placementLens)renderPlacement();else if(kind==='grain'||kind==='inspect'&&worldScale!==1000)renderGrains();else if(kind==='help'){
   body.append(panelButton(unifiedNavigation?'従来の戻り方で見る（比較用）':'新しい戻り道を使う',()=>{unifiedNavigation=!unifiedNavigation;resetViewHistory();document.documentElement.dataset.unifiedNavigation=String(unifiedNavigation);refreshM8Quick();openInfo('help');}));
   const guide=create('div',null,'info-card quick-guide');guide.append(panelButton('ワールドガイド：この世界で何が起きているか',()=>openGuide('world')),create('b','まずは3つのことから'),panelButton('1　音を入れる → 世界が育つ',()=>openInfo('add-sound')),panelButton('2　散歩する → 景色を探す',()=>{info.close();$('viewBtn').click()}),panelButton('3　音を選ぶ → 聴く・比べる',()=>{info.close();toast('花・木・光に触れて音を選んでね。')}));if(demo)guide.append(panelButton('音声なしの見本を試す',()=>toggleNumericExample('m8'),busy||metaBusy));body.append(guide);
   for(const t of ['「音を追加」→「WAVファイルを選ぶ」から、手元の許可されたWAVだけを選びます。音は外へ送られません。','「録音」からその場で音を録る試験機能もあります。マイクは明示開始のみ。録ったあと保存・追加を選びます。','最初は音のない世界です。「録音の層」から仮想数値だけの見本を任意に見られます。WAVを加えると、観測された音のかけらから空と大地が育ちます。','WASD・方向キーまたは方向ボタンを長押しして移動。ドラッグで見回し、Shift＋方向キーでも視点を動かせます。花・浮かぶ光をタップして元の時間範囲を確認。▷を押すと、その既存録音を試聴できます。','「景色」→「造形版」で新しい景色と元の景色をいつでも切り替え。8帯域の幅や形、時間変化をより細かく見られます。録音、位置、関係、譜面は維持されます。庭／光の配色を切り替えても測定の関係は変わりません。時間のバーは各断片内部の1秒を8秒に拡大。自由に止めて見比べられます。「粗／細」で観測レンズを切り替え、「散歩・地図」で鳥瞰・3D観測座標を表示できます。','「散歩・地図」で球外・球内散歩・平面散歩・鳥瞰・観測座標を直接選択。球外の人マークを球にドラッグ、またはクリックして球面を選ぶと、そこから一人称で歩けます。球外のホイール／ピンチは拡大縮小。小さな地図から位置と向きを確認・移動できます。散歩・地図の「景色のしおり」で視点を端末保存、「鑑賞モード」で操作欄を一時非表示（Escまたは鑑賞を終える）。未観測部分は仮想海面で、音の測定を意味しません。平面のX/Zを経度・緯度に写し、高さを内側の深さへ対応させた表現です。','最初のWAVで実測世界が育ちます（見本を見ている場合は置き換わります）。以降は録音層を追加し、端末に保存します。各録音360秒かつ100MiB以下・合計360断片、録音合計300MiBまで。別レートは独立の比較領域として表示します。ブラウザの保存領域を削除すると消えるため、世界のしおりを手元へ保存してください。','「調べる」→「音の細かさ」で50ms／250msの親なし粒を別の地図として見ることができます。50msに満たない残余は音量の台帳にだけ残し、座標は作りません。','世界の譜面：選んだ音を＋で追加、または録音順を読み込んでから順番を編集します。元録音の指定区間のみを順に聴けます。新しい音は生成しません。']){
@@ -3285,15 +3522,15 @@ explorationGestures=bindExplorationGestures({
  eventRoot:window,canvas,peg,pointerMap,
  isArmed:()=>landingArmed,canArm:()=>sphereMode==='outside'&&!displayLocked(),arm:armLanding,cancel:cancelLanding,
  preview:showLanding,hidePreview:hideLandingPreview,
- onCanvasPress:()=>{closeExplore();canvas.focus({preventScroll:true});},
+ onCanvasPress:()=>{stopAutoStroll('manual-input');closeExplore();canvas.focus({preventScroll:true});},
  onLand:(x,y)=>void landAt(x,y),onPick:(x,y)=>{if(!quietView)pick(x,y);},onOrbit:motion,
  onPinch:delta=>{manualNavigation();if(sphereMode==='outside')outsideZoom(sphereControls,-delta*.004);else camera.fov=clamp(camera.fov-delta*.045,34,85);camera.updateProjectionMatrix();if(sphereMode!=='off')sphereCameraPose(camera,sphereMode,sphereControls,terrain);},
 });
 canvas.addEventListener('wheel',e=>{e.preventDefault();manualNavigation();if(landingArmed)explorationGestures?.invalidate();hideLandingPreview();if(sphereMode==='outside')outsideZoom(sphereControls,clamp(e.deltaY,-150,150)*.002);else camera.fov=clamp(camera.fov+e.deltaY*.035,34,85);camera.updateProjectionMatrix();if(sphereMode!=='off')sphereCameraPose(camera,sphereMode,sphereControls,terrain);},{passive:false});
-for(const id of ['forward','back','left','right']){const b=$(id);b.addEventListener('pointerdown',e=>{e.preventDefault();canvas.focus({preventScroll:true});pressed.add(id);b.setPointerCapture?.(e.pointerId)});for(const ev of ['pointerup','pointercancel','lostpointercapture'])b.addEventListener(ev,()=>pressed.delete(id));}
+for(const id of ['forward','back','left','right']){const b=$(id);b.addEventListener('pointerdown',e=>{stopAutoStroll('manual-input');e.preventDefault();canvas.focus({preventScroll:true});pressed.add(id);b.setPointerCapture?.(e.pointerId)});for(const ev of ['pointerup','pointercancel','lostpointercapture'])b.addEventListener(ev,()=>pressed.delete(id));}
 function worldInputBlocked(e){
  const target=e?.target??document.activeElement;
- return navigationInputBlocked({modal:info.open,explore:!$('exploreMenu').hidden,worldview:!$('worldviewMenu').hidden,dock:!!document.querySelector('.world-dock-group[open]:not([hidden])'),editor:!!target?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable=false]),summary,button:not(.move-btn),[role=button]'),modified:!!(e?.ctrlKey||e?.metaKey||e?.altKey)});
+ return navigationInputBlocked({modal:info.open||(typeof exteriorModal!=='undefined'&&!!exteriorModal?.isOpen),explore:!$('exploreMenu').hidden,worldview:!$('worldviewMenu').hidden,dock:!!document.querySelector('.world-dock-group[open]:not([hidden])'),editor:!!target?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable=false]),summary,button:not(.move-btn),[role=button]'),modified:!!(e?.ctrlKey||e?.metaKey||e?.altKey)});
 }
 window.addEventListener('focusin',e=>{if(worldInputBlocked(e)){keys.clear();pressed.clear();}});
 window.addEventListener('keydown',e=>{
@@ -3308,15 +3545,16 @@ window.addEventListener('keydown',e=>{
   return;
  }
  if(e.defaultPrevented||worldInputBlocked(e))return;
- const key=navigationKey(e.key);if(key){if(key!=='shift')e.preventDefault();keys.add(key)}
+ const key=navigationKey(e.key);if(key){stopAutoStroll('manual-input');if(key!=='shift')e.preventDefault();keys.add(key)}
 });
-window.addEventListener('keyup',e=>keys.delete(navigationKey(e.key)));window.addEventListener('blur',()=>{stopWorldListening();stopScore();stopAudio();releaseClip();cancelLanding();explorationGestures?.reset();keys.clear();pressed.clear()});
+window.addEventListener('keyup',e=>keys.delete(navigationKey(e.key)));window.addEventListener('blur',()=>{stopAutoStroll('context-changed');stopWorldListening();stopScore();stopAudio();releaseClip();cancelLanding();explorationGestures?.reset();keys.clear();pressed.clear()});
 info.addEventListener('cancel',e=>{if(panelKind==='capture'&&captureLive()){e.preventDefault();requestCloseInfo();}});
 info.addEventListener('close',()=>{if(pendingImport)pendingImport.leaveArmedAt=null;});
-info.addEventListener('close',()=>{if(!info.open){guidePanel?.destroy();guidePanel=null;}});
+info.addEventListener('close',()=>{if(!info.open){guidePanel?.destroy();guidePanel=null;if(panelKind==='live-inline')inlineCapture?.closePreparation();if(panelKind==='capture')cancelShortPreparation();}});
 window.addEventListener('beforeunload',e=>{if(captureResult||pendingImport||captureLive()){e.preventDefault();e.returnValue='';}});
+window.addEventListener('beforeunload',e=>{if(inlineCaptureActive()){e.preventDefault();e.returnValue='';}});
 info.addEventListener('close',()=>{capturePrimaryUI=null;if(!info.open&&$('viewNavHome')&&$('viewNavigation'))$('viewNavHome').prepend($('viewNavigation'));updateViewHistoryUI();m8PanelToken++;if(panelKind==='m8-ear')stopM8Ear();closeListeningExport();captureDiagnosticsPanel?.destroy();captureDiagnosticsPanel=null;stopWorldListening();if(livingBranchPanel){livingBranchPanel.destroy();livingBranchPanel=null;}if(experimentGardenPanel){experimentGardenPanel.destroy();experimentGardenPanel=null;}if(realVisitPanel){realVisitPanel.destroy();realVisitPanel=null;}if(commonObserverPanel){commonObserverPanel.destroy();commonObserverPanel=null;}if(observerProbePanel){observerProbePanel.destroy();observerProbePanel=null;}cancelWholeShort();longMacroOpen=false;if(panelKind==='reobserve')cancelReobserve();if(panelKind==='stereo')stopStereo();if(panelKind==='capture'&&captureState.status==='recording')localCapture.stop();else if(panelKind==='capture'&&captureState.status==='requesting')localCapture.cancel();frameGovernor.invalidate();keys.clear();pressed.clear();if(panelKind==='micro'){cancelMicro(false);microView?.destroy();microView=null;}});
-document.addEventListener('visibilitychange',()=>{clearWorldviewFrame();frameGovernor.reset();if(document.hidden){stopWorldListening();stopStereo();closeMicroWorld();closeDirectBloom();closeRecurrencePair();echoOverlay?.clear();captureDiagnosticsPanel?.cancel();cancelLanding();explorationGestures?.reset();commonObserverPanel?.cancel('画面を離れたため観測を中断しました。');observerProbePanel?.cancel('画面を離れたため観測を中断しました。');cancelWholeShort();cancelReobserve('画面を離れたため照合を中断しました。');stopScore();stopAudio();releaseClip();keys.clear();pressed.clear();if(microJob)microError='画面を離れたため観測を中断しました。';cancelMicro(false);}else if(info.open&&panelKind==='micro'&&microError){openInfo('micro');}else if(info.open&&panelKind==='whole-short'){openInfo('whole-short');}else if(info.open&&panelKind==='reobserve'&&reobserveIssue){openInfo('reobserve');}});
+document.addEventListener('visibilitychange',()=>{clearWorldviewFrame();frameGovernor.reset();if(document.hidden){cancelShortPreparation();stopAutoStroll('context-changed');stopWorldListening();stopStereo();closeMicroWorld();closeDirectBloom();closeRecurrencePair();echoOverlay?.clear();captureDiagnosticsPanel?.cancel();cancelLanding();explorationGestures?.reset();commonObserverPanel?.cancel('画面を離れたため観測を中断しました。');observerProbePanel?.cancel('画面を離れたため観測を中断しました。');cancelWholeShort();cancelReobserve('画面を離れたため照合を中断しました。');stopScore();stopAudio();releaseClip();keys.clear();pressed.clear();if(microJob)microError='画面を離れたため観測を中断しました。';cancelMicro(false);}else if(info.open&&panelKind==='micro'&&microError){openInfo('micro');}else if(info.open&&panelKind==='whole-short'){openInfo('whole-short');}else if(info.open&&panelKind==='reobserve'&&reobserveIssue){openInfo('reobserve');}});
 function walk(dt){
  if(worldInputBlocked()){keys.clear();pressed.clear();return;}
  if(keys.has('shift')&&sphereMode!=='outside'){const dx=(keys.has('arrowright')?1:0)-(keys.has('arrowleft')?1:0),dy=(keys.has('arrowdown')?1:0)-(keys.has('arrowup')?1:0);if(dx||dy)motion(dx*dt*160,dy*dt*160);}
@@ -3352,8 +3590,10 @@ function loop(t){
  try{drawFrame(t);}catch(error){if(renderer)switchToCpuProjection(error);else if(!renderingHalted)haltVisualRendering(error);}
 }
 function drawFrame(t){
+ // The numerical renderer is also embedded without the optional navigation controller.
+ if(typeof autoStrollGuard==='function')autoStrollGuard();
  if(playing&&playEnd!==null&&audio.currentTime>=playEnd)stopAudio();
- if(renderingHalted||!renderer&&!cpu)return;const n=worldById.get(scoreState.id),moving=!!(keys.size||pressed.size||pointerMap.size);
+ if(renderingHalted||!renderer&&!cpu)return;const n=worldById.get(scoreState.id),moving=!!(keys.size||pressed.size||pointerMap.size||(typeof autoStrollRunning==='function'&&autoStrollRunning()));
  const renderHz=renderer?30:sphereMode!=='off'?(moving?12:18):22;
  const completedScore=m7Active()&&(scoreState.playing||scoreState.pending);
  // Camera, scene plans, explicit overlays and time together define display
@@ -3365,10 +3605,11 @@ function drawFrame(t){
  const dynamic=(animateWorld&&!completedScore)||!!(marker&&!reduced)||growthFading||overlayAnimating||scoreState.playing||scoreState.pending;
  const tick=frameGovernor.tick(t,{hidden:document.hidden,modal:info.open,phase,animate:m7Active()?false:animateWorld,reduced,scorePlaying:scoreState.playing,scorePending:scoreState.pending,scorePosition:scoreAudio.currentTime,scoreDuration:scoreState.duration,scoreLocated:!completedScore&&!!(n?.valid&&!n.notComparable),moving,dynamic,dirty:renderDirty.changed(frameKey()),renderHz});
  if(completedScore)phase=1;
- else if(m7Active()&&animateWorld&&tick.active){const next=advanceM7Reveal(phase,m7HoldElapsed,tick.elapsed);phase=next.phase;m7HoldElapsed=next.holdElapsed;}else phase=tick.phase;clock+=tick.elapsed;for(const step of tick.walkSteps)walk(step);if(!document.hidden&&!info.open)renderMinimap(t);if(!document.hidden&&t-lastTimeUI>80){lastTimeUI=t;syncTimeUI();if(quietView)syncQuietControls()}
+ else if(m7Active()&&animateWorld&&tick.active){const next=advanceM7Reveal(phase,m7HoldElapsed,tick.elapsed);phase=next.phase;m7HoldElapsed=next.holdElapsed;}else phase=tick.phase;clock+=tick.elapsed;for(const step of tick.walkSteps){if(typeof stepAutoStroll!=='function'||!stepAutoStroll(step))walk(step);}if(!document.hidden&&!info.open)renderMinimap(t);if(!document.hidden&&t-lastTimeUI>80){lastTimeUI=t;syncTimeUI();if(quietView)syncQuietControls()}
  if(!tick.draw)return;
  if(sphereMode!=='off'){if(renderer)worldrium?.userData.update?.(phase);else objects?.userData.update?.(phase,false);}
  else if(view!=='map'){atmosphere?.userData.update?.(phase);phenomena?.userData.update?.(phase);objects?.userData.update?.(phase,false);}
+ if(typeof exteriorDrawConfirmed==='function')exteriorDrawConfirmed();
  if(marker&&selected){const p=getPos(selected);marker.visible=!!p;if(p)marker.position.copy(p);if(sphereMode!=='off')marker.quaternion.copy(camera.quaternion);
   for(const line of selectedLinks?.children||[]){const other=world.nodes.find(n=>n.id===line.userData.b),q=getPos(other);line.visible=!!(p&&q);if(!p||!q)continue;const mid=p.clone().lerp(q,.5);if(view!=='map'&&sphereMode==='off')mid.y+=.45+Math.min(4,p.distanceTo(q)*.085);const attr=line.geometry.attributes.position;for(let i=0;i<attr.count;i++){const t=i/(attr.count-1),a=1-t;attr.setXYZ(i,a*a*p.x+2*a*t*mid.x+t*t*q.x,a*a*p.y+2*a*t*mid.y+t*t*q.y,a*a*p.z+2*a*t*mid.z+t*t*q.z)}attr.needsUpdate=true;line.frustumCulled=false;}
  }
@@ -3395,7 +3636,7 @@ function soundmapPlan(){
 }
 function tickWorldSynth(){
  const b=$('worldSynthToggle');if(!b)return;
- const blocked=document.hidden||busy||metaBusy||captureLive()||info.open||playing||pendingPlay||scoreState.playing||scoreState.pending||wholeShortPlaying||microAudio||[...document.querySelectorAll('audio')].some(a=>!a.paused);
+ const blocked=document.hidden||busy||metaBusy||captureLive()||(typeof captureOutputBlocked==='function'&&captureOutputBlocked())||info.open||playing||pendingPlay||scoreState.playing||scoreState.pending||wholeShortPlaying||microAudio||[...document.querySelectorAll('audio')].some(a=>!a.paused);
  // Always update the plan for the quiet-mode controls but avoid needless media work.
  if(!blocked){
   const l=getMapMarker(),key=[world,renderWorld,terrain,demo,storageMode,assets.size,hiddenSourceHashes,sphereMode,Math.round(l.x*4),Math.round(l.z*4),!!l.overview];
@@ -3409,14 +3650,44 @@ function tickWorldSynth(){
 }
 function initWorldSynthUI(){
  $('worldSynthToggle').onclick=()=>{
+ if(captureAudioBlocked())return;
  if(worldSynth.enabled&&worldSynth.state==='ready'){worldSynth.setEnabled(false);tickWorldSynth();return;}
  worldSynth.setEnabled(true);void worldSynth.unlock().then(()=>tickWorldSynth());
 };
 // The initial Add Sound click is explicit user interaction; unlock without
 // producing sound until genuine observations have been committed.
-document.addEventListener('pointerdown',e=>{if(worldSynth.enabled&&worldSynth.state==='waiting'&&!e.target.closest?.('#worldSynthToggle')&&(e.target.closest?.('#importBtn')||(!demo&&assets.size&&!info.open)))void worldSynth.unlock();},{passive:true});
+document.addEventListener('pointerdown',e=>{if(!captureAudioBlocked()&&worldSynth.enabled&&worldSynth.state==='waiting'&&!e.target.closest?.('#worldSynthToggle,#autoStrollPanel,.exterior-entry,#m10ExteriorDialog')&&(e.target.closest?.('#importBtn')||(!demo&&assets.size&&!info.open)))void worldSynth.unlock();},{passive:true});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)worldSynth.quiet();});
  window.addEventListener('pagehide',()=>worldSynth.dispose(),{once:true});
  setInterval(tickWorldSynth,250);
 }
-makeRenderer();resize();window.addEventListener('resize',resize);rebuild(true);syncTimeUI();requestAnimationFrame(loop);void initProject();void initNotes();void initRealVisits();initWorldSynthUI();
+makeRenderer();resize();
+try{inlineCapture=mountLiveInline({host:$('app'),canStart:inlineCaptureCanStart,onBeforeStart:beforeInlineStart,onActiveChange:inlineActiveChanged,onStarted:inlineCaptureStarted,onAvailability:()=>inlineCapture?.refreshGate(),onPrepareOutput:prepareInlineOutput,onReleaseOutput:releaseInlineOutput});}catch(error){console.warn('M10 inline capture unavailable',error);}
+document.addEventListener('play',e=>{if(captureAudioBlocked()&&e.target instanceof HTMLMediaElement){if(captureOutputBlocked())fenceMedia(e.target);else e.target.muted=true;e.target.pause();}},true);
+window.addEventListener('resize',resize);rebuild(true);syncTimeUI();requestAnimationFrame(loop);void initProject();void initNotes();void initRealVisits();initWorldSynthUI();
+
+
+// M10 exterior is a separate, non-persisted display of the completed R3
+// committed scene. No old sphere camera, mode, landing or score writes.
+function exteriorPoseMatches(){const p=exteriorPoseRefs;return !!p&&p.world===world&&p.renderWorld===renderWorld&&p.terrain===terrain&&p.objects===objects&&p.phase===phase&&phase===1&&!animateWorld&&sphereMode==='off'&&view!=='map'&&p.geometrySerial===geometrySerial&&p.appearance===appearanceVersion&&p.lens===lens&&p.style===style;}
+function exteriorDrawConfirmed(){
+ if(phase!==1||animateWorld||sphereMode!=='off'||view==='map'){if(exteriorPoseRefs){exteriorPoseRefs=null;exteriorPoseSerial++;}}
+ else if(!exteriorPoseMatches()){exteriorPoseRefs={world,renderWorld,terrain,objects,phase,geometrySerial,appearance:appearanceVersion,lens,style};exteriorPoseSerial++;}
+ if(!$('exploreMenu').hidden)syncExteriorChoices();
+}
+function exteriorCurrentScope(){
+ const committed=committedCoreSnapshot?.meta;
+ const coreReady=!!committed&&committed.revision===projectRevision&&JSON.stringify(committed.assetOrder)===JSON.stringify([...assets.keys()])&&JSON.stringify(committed.hiddenSourceHashes??[])===JSON.stringify([...hiddenSourceHashes])&&sameCalibration(committed.calibrationByDomain,calByLens)&&committed.appearanceVersion===appearanceVersion&&committed.lens===lens&&committed.style===style&&committed.worldScale===worldScale&&!busy&&!metaBusy&&!pendingImport&&!pendingImportBusy&&!coreMutationPending()&&!captureAdding;
+ const sourcePlayback=!!(playing||pendingPlay||scoreState.playing||scoreState.pending||wholeShortPlaying||microAudio||worldListenPlayer||m8EarPlayer||[...document.querySelectorAll('audio,video')].some(a=>!a.paused));
+ return {world,renderWorld,terrain,objects,projectRevision,historyEpoch,geometrySerial,geometryToken:geometrySignature(worldScale,placementLens,lens),poseGeneration:exteriorPoseSerial,appearance:appearanceVersion,style,lens,scale:worldScale,phase,storageMode,coreReady,pendingImport:!!pendingImport,demo,placement:placementLens,renderingHalted,recording:!!(captureAudioBlocked()||inlineCaptureBlocked()),playing:!!(worldSynth.enabled||sourcePlayback),sourcePlayback,synthEnabled:worldSynth.enabled,autoStrolling:['running','paused'].includes(autoStroll?.snapshot().state),documentHidden:document.hidden,animate:animateWorld,completedPoseConfirmed:exteriorPoseMatches(),sphereMode,view};
+}
+function syncExteriorChoices(){
+ const b=$('exteriorBtn'),p=$('exteriorPrepareBtn');if(!b||!p)return;const scope=exteriorCurrentScope(),choice=exteriorStopChoice(scope);b.disabled=!exteriorEntryGate(scope);p.hidden=!choice;p.textContent=choice;p.disabled=!exteriorEntryGate(scope,{stopFirst:true});
+}
+exteriorModal=createExteriorModal({getCurrent:exteriorCurrentScope,
+ beforeOpen:()=>{menuCoordinator.closeAll();keys.clear();pressed.clear();pointerMap.clear();cancelLanding();},
+ afterClose:()=>{keys.clear();pressed.clear();pointerMap.clear();$('viewBtn').focus({preventScroll:true});frameGovernor.invalidate();},
+ stopSynth:()=>{worldSynth.setEnabled(false);tickWorldSynth();},stopStroll:()=>stopAutoStroll('stopped'),notice:toast});
+$('exteriorBtn').onclick=()=>void exteriorModal.open();
+$('exteriorPrepareBtn').onclick=()=>void exteriorModal.open({stopFirst:true});
+$('viewBtn').addEventListener('click',syncExteriorChoices);

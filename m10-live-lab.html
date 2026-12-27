@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ja">
+<head>
+ <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+ <meta name="color-scheme" content="light"><title>Soundrium｜音を保全する試験室</title>
+ <link rel="stylesheet" href="./m10-live-lab.css">
+</head>
+<body>
+<main id="live-lab" class="lab">
+ <header class="lab-head">
+  <div><span class="eyebrow">SOUNDRIUM M10 / G2 実験版</span><h1>音を保全する試験室</h1><p>長い音を記録して、途切れず保存できるかを確かめる場所。</p></div>
+  <a id="return-world" class="link-button" href="./index.html">世界へ戻る</a>
+ </header>
+ <aside class="lab-note"><b>この試験室では世界はまだ育ちません。</b> 録音は別の端末内台帳に保存します。既存の地図・原音・観測点は変更しません。マイク音をスピーカーへ返さず、録音中の再生・解析・公開も行いません。</aside>
+ <section aria-labelledby="capacity-heading" class="card">
+  <h2 id="capacity-heading">1　録音時間を決める</h2>
+  <fieldset id="mode-group"><legend>録音の上限</legend>
+   <label class="mode-choice"><input type="radio" name="capture-duration" value="120" checked> <span><b>標準：2分</b><small>まず短い録音で確認する</small></span></label>
+   <label class="mode-choice"><input type="radio" name="capture-duration" value="600"> <span><b>試験：10分</b><small>10分相当の保全試験で容量例外を確認。実機未認定のため、停止・復旧を前提とします。</small></span></label>
+  </fieldset>
+  <label id="long-options" class="confirmation" hidden><input id="long-consent" type="checkbox">10分の試験録音に同意する（前景を維持・端末ストレージを使う）</label>
+  <div id="capacity-readout" class="capacity" aria-live="polite">容量を確認中…</div>
+  <p class="muted">48kHz・ステレオでの概算です。原音はブラウザのnative PCM（Float32）として保持。実際のサンプルレート・チャンネル数、DBの管理容量は環境で変わります。容量推定・保存確認は端末消失やブラウザ削除への保証ではありません。</p>
+  <div class="actions"><button id="prepare-capture" type="button" class="secondary">録音の準備</button><button id="release-preparation" type="button" class="plain" disabled>準備を解除</button></div>
+  <p id="prepare-state" role="status" class="muted">準備だけではマイクを起動しません。</p>
+ </section>
+ <section aria-labelledby="capture-heading" class="card capture-card">
+  <h2 id="capture-heading">2　録音・保全</h2>
+  <div class="capture-status"><span id="capture-light" class="status-dot" aria-hidden="true"></span><strong id="capture-state" aria-live="polite">未開始</strong><span id="capture-format" class="muted">入力未確認</span></div>
+  <div class="clocks" aria-label="四つの段階">
+   <div class="clock"><span>録音受領</span><strong id="clock-received">00:00</strong><small id="frames-received">0 frames</small></div>
+   <div class="clock durable"><span>保全済み</span><strong id="clock-durable">00:00</strong><small id="frames-durable">0 frames</small></div>
+   <div class="clock"><span>解析</span><strong class="inactive">未接続</strong><small>正式観測台帳には未登録</small></div>
+   <div class="clock"><span>世界反映</span><strong class="inactive">未接続</strong><small>既存の世界は不変</small></div>
+  </div>
+  <div id="capture-detail" class="capture-detail" role="status">受け取った音と保存が確認できた音を区別します。</div>
+  <div class="actions"><button id="start-recording" type="button" class="primary" disabled>● 録音を始める</button><button id="stop-recording" type="button" class="danger" disabled>■ 録音を止める</button></div>
+  <p class="muted">別タブ・画面ロック・マイクの切断・保存待ちの滞留などを検知した場合は安全停止を試みます。未確認末尾は無音で埋めず、録音を勝手に再開しません。</p>
+ </section>
+ <section aria-labelledby="recovery-heading" class="card">
+  <h2 id="recovery-heading">3　保存した録音を確認</h2>
+  <p>過去のセッションと区間を、小さなページに分けて表示します。ここで録音を削除、上書き、再開することはありません。</p>
+  <div class="actions"><button id="refresh-sessions" type="button" class="secondary">一覧を更新</button><button id="sessions-first" type="button" class="plain" disabled>先頭</button><button id="sessions-next" type="button" class="plain" disabled>次へ</button></div>
+  <div id="session-list" class="session-list" aria-label="録音セッション">読み込み中…</div>
+  <div id="epoch-panel" hidden><h3 id="epoch-heading">録音区間</h3><div class="actions"><button id="epochs-first" type="button" class="plain" disabled>先頭</button><button id="epochs-next" type="button" class="plain" disabled>次へ</button></div><div id="epoch-list" class="epoch-list"></div></div>
+  <div id="selected-panel" class="selected" hidden>
+   <h3>確認する区間</h3><div id="selected-summary"></div>
+   <button id="verify-recording" type="button" class="secondary" disabled>保存した録音を確認</button>
+   <div id="verify-state" class="verify-state" role="status">照合はまだ行っていません。</div>
+   <button id="new-after-recovery" type="button" class="secondary" hidden disabled>確認済み。別の新しい録音を準備する</button>
+   <button id="open-time-specimen" type="button" class="secondary" disabled>時間標本を開く</button>
+  </div>
+  <section id="time-specimen-panel" class="selected" hidden aria-labelledby="time-specimen-heading">
+   <h3 id="time-specimen-heading">音の時間標本・独立観測研究</h3>
+   <p class="muted">照合済みの停止区間から、5秒の時間帯と30秒の音響座標を確認できます。既存世界、原音、再生には反映しません。</p>
+   <div class="actions"><button id="close-time-specimen" type="button" class="plain">標本を閉じる／中止</button><button id="analyze-time-specimen" type="button" class="secondary" hidden disabled>この区間だけ独立観測する</button></div>
+   <p id="time-specimen-status" role="status" class="verify-state">未確認</p>
+   <div id="time-specimen-visual"></div>
+  </section>
+  <div id="export-panel" class="selected" hidden>
+   <h3>保存済み範囲だけを書き出す</h3>
+   <p>原音を小さなWAVに分割し、区間とハッシュの目録を添えます。未知末尾や欠測を音として補いません。保存済み台帳はそのまま残します。</p>
+   <label class="confirmation"><input type="checkbox" id="export-consent">照合した確定範囲だけを書き出す（未終了の区間も完了録音とはみなさない）</label>
+   <div class="actions"><button id="prepare-export" type="button" class="secondary" disabled>分割書き出しを準備</button><button id="cancel-export" type="button" class="plain" disabled>書き出しを中止</button></div>
+   <div id="export-state" role="status" class="verify-state">未準備</div>
+   <div class="actions"><button id="next-part" type="button" class="secondary" disabled>次のWAVを作る</button><a id="download-part" class="link-button" hidden>WAVをダウンロード</a><a id="download-manifest" class="link-button" hidden>目録をダウンロード</a></div>
+   <p id="download-note" class="muted">WAVは1部分ずつ取得してください。ダウンロード操作の完了や保存先をこのページから保証することはできません。</p>
+  </div>
+ </section>
+ <footer>試験版：録音保全の独立台帳。実機での長時間耐久を保証するものではありません。</footer>
+</main>
+<script type="module" src="./m10-live-lab.mjs"></script>
+</body></html>

@@ -1,0 +1,30 @@
+/* Passive, source-local preview in the existing status pane. Existing cancel,
+   back, mini-map, playback, and movement controls retain their own DOM/taps. */
+.m10-progress-hud[hidden]{display:none!important}
+.m10-progress-hud{display:grid;grid-template-columns:minmax(0,1fr) minmax(66px,34%);gap:2px 7px;align-items:center;max-width:100%;margin:4px 0;padding:5px 7px;border:1px solid #9caf98;border-radius:11px;background:#f9faefd9;color:#305245;box-shadow:0 2px 7px #36564520;pointer-events:none;line-height:1.2;font-variant-numeric:tabular-nums;text-shadow:none;overflow:hidden;}
+.m10-progress-hud *{pointer-events:none}
+.m10-progress-text{min-width:0;display:grid;gap:2px;}
+.m10-progress-phase{font-size:13px;line-height:1.15;font-weight:750;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.m10-progress-detail{display:block;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#3b6150}
+.m10-preview{margin:0;min-width:0;text-align:right;color:#3e6253;align-self:center}
+.m10-preview svg{display:block;width:100%;height:24px;touch-action:auto;overflow:hidden}
+.m10-preview figcaption{display:block;font-size:10px;line-height:1.0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.m10-progress-meter{grid-column:1/-1;height:3px;overflow:hidden;border-radius:3px;background:#d1dece;position:relative}
+.m10-progress-fill{height:100%;width:0;background:#608970;border-radius:3px;}
+.m10-progress-meter[data-pending=true]::before{content:'';position:absolute;inset:0;background:repeating-linear-gradient(110deg,#d1dece 0 7px,#a7baa2 7px 10px);}
+.m10-progress-sr{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important;}
+/* These are passive duplicates only; never hide/alter existing controls. */
+[data-m10-import-hud=active]>#statusText,[data-m10-import-hud=active]>#progress{display:none!important}
+@media(max-width:600px),(max-height:680px){
+  .m10-progress-hud{margin:3px 0;padding:3px 5px;grid-template-columns:minmax(0,1fr) minmax(62px,33%);gap:1px 5px}
+  .m10-preview svg{height:18px}
+  .m10-progress-phase{font-size:12px}
+  .m10-progress-detail,.m10-preview figcaption{font-size:10px}
+  .m10-progress-meter{height:2px}
+}
+@media(max-height:500px){
+  .m10-progress-hud{grid-template-columns:minmax(0,1fr) minmax(51px,29%);padding:2px 4px;gap:1px 4px;margin:2px 0}
+  .m10-preview svg{height:13px}
+  .m10-preview figcaption{font-size:9px}
+}
+@media(forced-colors:active){.m10-progress-hud{border:1px solid CanvasText;background:Canvas;color:CanvasText;box-shadow:none}.m10-progress-detail,.m10-preview{color:CanvasText}.m10-progress-meter{border:1px solid CanvasText}.m10-progress-fill{background:Highlight}}

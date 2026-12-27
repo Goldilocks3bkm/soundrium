@@ -1,0 +1,93 @@
+/* Direct child of #app (never inside a panel hidden by quiet mode). Placement
+   is selected against visible controls; only explicit actionable controls
+   catch taps. Existing garden and menu CSS are not altered. */
+.m10-inline-safe-probe{position:fixed;inset:0 auto auto 0;width:0;height:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+.m10-inline-hud[hidden]{display:none!important}
+.m10-inline-hud{position:fixed;z-index:15;left:8px;top:8px;width:min(272px,calc(100vw - 16px));padding:6px 8px;background:#fdfbeeef;color:#294b41;border:1px solid #a4b9a5;border-radius:13px;box-shadow:0 3px 12px #27473735;line-height:1.25;font-variant-numeric:tabular-nums;pointer-events:none;text-shadow:none;overflow-wrap:anywhere}
+.m10-inline-hud[data-compact=true]{width:min(152px,calc(100vw - 16px));padding:4px 5px}
+.m10-inline-heading{display:flex;align-items:center;gap:5px;min-height:36px}
+.m10-inline-dot{width:9px;height:9px;border-radius:50%;background:#95a99a;flex:none}
+.m10-inline-hud[data-state=recording] .m10-inline-dot{background:#b25245;box-shadow:0 0 0 3px #b2524526}
+.m10-inline-hud[data-state=draining] .m10-inline-dot,.m10-inline-hud[data-state=stopping] .m10-inline-dot,.m10-inline-hud[data-state=requesting] .m10-inline-dot{background:#be8942}
+.m10-inline-hud[data-state=complete] .m10-inline-dot{background:#66966c}
+.m10-inline-hud[data-state=interrupted] .m10-inline-dot,.m10-inline-hud[data-state=recovery-needed] .m10-inline-dot{background:#af7146}
+.m10-inline-phase{font-size:12px;flex:1;min-width:0}
+.m10-inline-stop,.m10-inline-hide,.m10-inline-lab-link,.m10-inline-details>summary{pointer-events:auto;touch-action:manipulation;min-height:44px;box-sizing:border-box}
+.m10-inline-stop{padding:5px 10px;font-size:13px;font-weight:750;white-space:nowrap;min-width:50px;background:#8f5147;color:white;border-radius:11px;border:1px solid #74433c;flex:none}
+.m10-inline-counts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;margin-top:2px}
+.m10-inline-clock{display:grid;gap:1px;min-width:0;padding:3px 5px;border-radius:7px;border:1px solid #d8e2d3;background:#f2f5ea}
+.m10-inline-clock>span{font-size:10px;color:#4d6b5b;white-space:nowrap}
+.m10-inline-clock>b{font-size:15px;font-weight:750;color:#294b41;white-space:nowrap}
+.m10-inline-durable{background:#e4f0df;border-color:#afc9a9}
+.m10-inline-unsupported{font-size:10px;color:#526b5d;margin:4px 0 0;line-height:1.25}
+.m10-inline-details{font-size:11px;color:#3e594d}
+.m10-inline-details>summary{display:flex;align-items:center;font-size:11px;cursor:pointer;min-height:30px;list-style:none}
+.m10-inline-details>summary::before{content:'＋';margin-right:4px}.m10-inline-details[open]>summary::before{content:'−'}
+.m10-inline-detail{margin:0 0 4px;font-size:10px;white-space:pre-wrap;max-height:min(28dvh,160px);overflow:auto;pointer-events:auto;overscroll-behavior:contain;touch-action:pan-y}
+.m10-inline-end{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+.m10-inline-end[hidden],.m10-inline-lab-link[hidden],.m10-inline-stop[hidden],.m10-inline-consent[hidden]{display:none!important}
+.m10-inline-lab-link{display:inline-flex;align-items:center;text-decoration:none;font-size:12px;font-weight:650;color:#365f52;background:#e5eddb;border:1px solid #a9c0ab;border-radius:8px;padding:4px 7px}
+.m10-inline-hide{font-size:11px;padding:4px 7px;background:#e6ebdf;border:1px solid #ccd7ca;border-radius:8px}
+.m10-inline-hud button:focus-visible,.m10-inline-hud a:focus-visible,.m10-inline-hud summary:focus-visible{outline:3px solid #315f68;outline-offset:2px}
+.m10-inline-hud[data-compact=true] .m10-inline-phase{font-size:11px}
+.m10-inline-hud[data-compact=true] .m10-inline-stop{padding:3px 5px;min-width:44px;font-size:11px}
+.m10-inline-hud[data-compact=true] .m10-inline-clock{padding:2px 3px}
+.m10-inline-hud[data-compact=true] .m10-inline-clock>b{font-size:14px}
+.m10-inline-hud[data-compact=true] .m10-inline-details>summary{min-height:26px}
+.m10-inline-prep{padding:10px;border:1px solid #c2d1c1;border-radius:13px;background:#fffdf3;color:#2e5141;line-height:1.5}
+.m10-inline-prep h3{margin:0 0 5px!important;font-size:17px}
+.m10-inline-prep p{margin:6px 0!important;line-height:1.5!important;font-size:13px!important}
+.m10-inline-options{border:0;margin:8px 0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.m10-inline-options legend{font-size:12px;margin-bottom:4px;color:#587367}
+.m10-inline-choice,.m10-inline-consent{display:flex;align-items:center;gap:6px;font-size:13px;border:1px solid #c9d9c7;padding:8px;border-radius:9px;background:#f4f7eb;min-height:44px}
+.m10-inline-consent{background:#f8efe2;border-color:#d7c6aa;align-items:flex-start}
+.m10-inline-choice input,.m10-inline-consent input{inline-size:18px;block-size:18px;accent-color:#547f6d;flex:none}
+.m10-inline-capacity{background:#eef3e7;border-radius:7px;padding:6px}
+.m10-inline-prep-actions{display:flex;align-items:center;flex-wrap:wrap;gap:5px}
+.m10-inline-prep-actions button,#infoBody .m10-inline-prep-actions button{min-height:44px;width:auto;flex:1 1 auto;font-size:13px;margin:3px 0;padding:7px 10px;border:1px solid #9db39f;background:#e9f0e2;color:#315144;border-radius:10px}
+#infoBody .m10-inline-prep-actions .m10-inline-start,.m10-inline-prep-actions .m10-inline-start{background:#4f7a61;color:white;border-color:#3e674f;flex-basis:100%}
+.m10-inline-prep button:disabled,.m10-inline-stop:disabled{opacity:.5}
+.m10-inline-prep small{display:block;font-size:11px;color:#5f7467}
+.m10-inline-prep-lab{display:inline-flex;align-items:center;min-height:44px;color:#396c58;font-size:13px}
+@media(max-width:340px){.m10-inline-options{grid-template-columns:1fr}}
+@media(forced-colors:active){.m10-inline-hud,.m10-inline-clock,.m10-inline-prep{border:1px solid CanvasText;background:Canvas;color:CanvasText}.m10-inline-hud button{border:1px solid ButtonText;color:ButtonText;background:ButtonFace}}
+.m10-inline-preview-host{min-width:0;max-width:100%;overflow:hidden;pointer-events:none}
+.m10-inline-details[open]{max-height:min(42dvh,310px);overflow:auto;pointer-events:auto;overscroll-behavior:contain;touch-action:pan-y}
+.m10-inline-hud[data-compact=true] .m10-inline-details[open]{max-height:min(34dvh,220px)}
+/* Independent, opt-in experimental renderer; never overlays the fixed Stop,
+   Back or movement controls. The existing compact point view stays mounted. */
+.m10-inline-art-toggle{min-height:32px;margin:4px 0;padding:4px 7px;border:1px solid #b3c8b8;background:#e7efe2;color:#315144;border-radius:7px;font-size:11px;pointer-events:auto}
+.m10-inline-art-toggle[hidden],.m10-inline-art-notice[hidden]{display:none!important}
+.m10-inline-art-notice{font-size:10px;margin:3px 0;color:#526b5d;line-height:1.3}
+.m10-inline-art-host{max-width:100%;min-width:0;pointer-events:auto;overflow:hidden}
+.m10-inline-art-host h3{font-size:12px;margin:5px 0 3px}
+.m10-inline-art-host p{font-size:10px;margin:4px 0;line-height:1.3}
+.m10-inline-art-host button{min-width:30px;min-height:30px;padding:2px 4px;border:1px solid #b3c8b8;border-radius:6px;color:#315144;background:#f4f7eb;pointer-events:auto}
+.m10-inline-art-host button:disabled{opacity:.5}
+/* Last-resort active HUD sizes. 375×667 may have only an 82px tall
+   safe band between status and movement; reserve Stop at full touch size. */
+.m10-inline-hud[data-minimal=strip]{display:flex;align-items:center;gap:3px;width:min(206px,calc(100vw - 16px));padding:2px 3px;border-radius:10px}
+.m10-inline-hud[data-minimal=strip] .m10-inline-heading{min-height:44px;flex:none;gap:0;order:1}
+.m10-inline-hud[data-minimal=strip] .m10-inline-phase,.m10-inline-hud[data-minimal=strip] .m10-inline-dot,.m10-inline-hud[data-minimal=strip] .m10-inline-unsupported,
+.m10-inline-hud[data-minimal=stop] .m10-inline-phase,.m10-inline-hud[data-minimal=stop] .m10-inline-dot,.m10-inline-hud[data-minimal=stop] .m10-inline-unsupported,.m10-inline-hud[data-minimal=stop] .m10-inline-counts{
+ position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;pointer-events:none;margin:0;padding:0;border:0
+}
+.m10-inline-hud[data-minimal=strip] .m10-inline-stop,.m10-inline-hud[data-minimal=stop] .m10-inline-stop{min-height:44px;min-width:44px;padding:3px 4px;font-size:11px}
+.m10-inline-hud[data-minimal=strip] .m10-inline-counts{flex:1;min-width:0;margin:0;gap:2px}
+.m10-inline-hud[data-minimal=strip] .m10-inline-clock{padding:2px 2px;gap:1px;min-width:0}
+.m10-inline-hud[data-minimal=strip] .m10-inline-clock>span{font-size:9px}
+.m10-inline-hud[data-minimal=strip] .m10-inline-clock>b{font-size:12px}
+.m10-inline-hud[data-minimal=strip] .m10-inline-details{flex:none;max-width:42px}
+.m10-inline-hud[data-minimal=strip] .m10-inline-details>summary{min-height:44px;font-size:10px;line-height:1.2;white-space:normal}
+.m10-inline-hud[data-minimal=strip] .m10-inline-details>summary::before{display:none}
+.m10-inline-hud[data-minimal=strip] .m10-inline-details[open]{overflow:hidden;max-height:44px}
+.m10-inline-hud[data-minimal=stop]{width:48px;padding:1px;border-radius:9px}
+.m10-inline-hud[data-minimal=stop] .m10-inline-heading{min-height:44px;gap:0}
+.m10-inline-hud[data-minimal=stop] .m10-inline-details,.m10-inline-hud[data-minimal=stop] .m10-inline-end{display:none!important}
+
+/* Compact post-stop drain only: preserve a reachable 44px analysis-cancel
+   action even when the full HUD cannot coexist with the old controls. */
+.m10-inline-hud[data-minimal=compact-cancel]{width:48px;padding:1px;border-radius:9px}
+.m10-inline-hud[data-minimal=compact-cancel] .m10-inline-heading,.m10-inline-hud[data-minimal=compact-cancel] .m10-inline-counts,.m10-inline-hud[data-minimal=compact-cancel] .m10-inline-unsupported,.m10-inline-hud[data-minimal=compact-cancel] .m10-inline-details,.m10-inline-hud[data-minimal=compact-cancel] .m10-inline-end>:not(.m10-inline-cancel-compact){display:none!important}
+.m10-inline-hud[data-minimal=compact-cancel] .m10-inline-end{display:block;margin:0}
+.m10-inline-hud[data-minimal=compact-cancel] .m10-inline-cancel-compact{min-width:44px;min-height:44px;padding:2px;font-size:10px;line-height:1.1;white-space:normal}

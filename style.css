@@ -614,3 +614,6 @@
 
 /* M9.7: one compact sound switch, inline with the existing source pill. */
 .world-synth-toggle{pointer-events:auto;vertical-align:top;margin-left:5px;padding:7px 10px;border-radius:99px;font-weight:700;font-size:12px;background:var(--paper);color:var(--ink);white-space:nowrap;box-shadow:0 2px 8px #34554112}.world-synth-toggle[data-sounding="true"]{background:#52795f;color:#fffdf1}.world-synth-toggle[aria-pressed="false"]{opacity:.72}
+
+/* M10 flat-ground auto-stroll controls stay inside the existing scrollable exploration menu. */
+#autoStrollPanel{border:1px solid #c6d5c2;background:#f4f7e9;border-radius:10px;padding:6px;margin:6px 0;display:grid;gap:4px}#autoStrollState{font-size:11px;line-height:1.35;color:#496958;overflow-wrap:anywhere}#autoStrollPanel>div{display:flex;gap:4px}#autoStrollPanel button{min-height:44px;flex:1 1 auto;padding:5px;background:#dce9d8;border:1px solid #aac0a6;color:#315844;font-size:12px}#autoStrollPanel button[hidden]{display:none!important}

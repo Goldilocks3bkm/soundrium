@@ -1,0 +1,19 @@
+/* Independent, flow-layout card only; host owns its position and surrounding controls. */
+.m10-scene-preview{display:grid;gap:.26rem;min-width:0;max-width:100%;box-sizing:border-box;padding:.42rem;border:1px solid #c9d5d0;border-radius:.65rem;background:#f8faf7;color:#314b46;font:12px/1.38 system-ui,sans-serif;overflow:hidden}
+.m10-scene-preview-title,.m10-scene-preview-label,.m10-scene-preview-status,.m10-scene-preview-counts{margin:0;overflow-wrap:anywhere}
+.m10-scene-preview-title{font-size:13px;font-weight:650;letter-spacing:.03em}
+.m10-scene-preview-label{font-size:10px;color:#5f746f}
+.m10-scene-preview-status{font-size:11px;min-height:1.38em;color:#42645b}
+.m10-scene-preview-counts{font-size:10px;color:#61756d;font-variant-numeric:tabular-nums}
+.m10-scene-preview-viewport{border:1px solid #d2ded6;border-radius:.4rem;overflow:hidden;min-width:0;aspect-ratio:360/184;background:#edf3ed}
+.m10-scene-preview-empty{display:grid;place-items:center;min-height:100%;padding:.55rem;box-sizing:border-box;text-align:center;font-size:11px;color:#6b8278;border:0}
+.m10-scene-preview-canvas{display:block;width:100%;height:auto;aspect-ratio:360/184;max-width:100%;pointer-events:none}
+.m10-scene-preview[data-state="failed"] .m10-scene-preview-status,.m10-scene-preview[data-state="held"] .m10-scene-preview-status{color:#856744}
+/* Explicit minmax track + wrapping at the existing 152px compact HUD size.
+   No positional overlay; Stop remains in its own heading row. */
+.m10-scene-preview{width:100%;grid-template-columns:minmax(0,1fr)}
+.m10-scene-preview>*{min-width:0;max-width:100%}
+.m10-inline-hud[data-compact=true] .m10-scene-preview{padding:.28rem;gap:.2rem;font-size:11px}
+.m10-inline-hud[data-compact=true] .m10-scene-preview-title{font-size:12px}
+.m10-inline-hud[data-compact=true] .m10-scene-preview-label,.m10-inline-hud[data-compact=true] .m10-scene-preview-counts{font-size:10px;line-height:1.36}
+.m10-inline-hud[data-compact=true] .m10-scene-preview-status{font-size:11px;line-height:1.4}

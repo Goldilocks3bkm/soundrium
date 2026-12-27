@@ -70,8 +70,36 @@ function buildVoice(ctx,destination,noiseBuffer){
 }
 function makeNoise(ctx){const a=ctx.createBuffer(1,ctx.sampleRate*2,ctx.sampleRate),data=a.getChannelData(0);let h=123456789;
  for(let i=0;i<data.length;i++){h=(Math.imul(1664525,h)+1013904223)>>>0;data[i]=(h/4294967296*2-1)*.35;}return a;}
-function graph(ctx){
- const master=ctx.createGain(),limiter=ctx.createDynamicsCompressor();master.gain.value=0;limiter.threshold.value=-14;limiter.ratio.value=5;master.connect(limiter);limiter.connect(ctx.destination);
+// Live output only: the last node is a hard gate AFTER compressor latency.
+// Offline WAV synthesis retains its original exact graph and mathematics.
+function assignNow(param,value,ctx){
+ if(typeof param.cancelScheduledValues==='function')param.cancelScheduledValues(ctx.currentTime);
+ if(typeof param.setValueAtTime==='function')param.setValueAtTime(value,ctx.currentTime);
+ param.value=value;
+}
+function graph(ctx,{liveOutput=false}={}){
+ const master=ctx.createGain(),limiter=ctx.createDynamicsCompressor();master.gain.value=0;limiter.threshold.value=-14;limiter.ratio.value=5;master.connect(limiter);
+ const output=liveOutput?ctx.createGain():null;let connected=false;
+ if(output){output.gain.value=0;limiter.connect(output);}else limiter.connect(ctx.destination);
+ // Disconnect destination, not merely the pre-compressor exponential fade.
+ // Attempt both operations even if one fails; never promise a verified
+ // isolation on an exceptional graph.
+ function isolate(){
+  if(!output)return;
+  let error=null;
+  try{assignNow(output.gain,0,ctx);}catch(e){error=e;try{output.gain.value=0;}catch{}}
+  try{output.disconnect();connected=false;}catch(e){error??=e;}
+  try{assignNow(master.gain,0,ctx);}catch(e){error??=e;}
+  if(error)throw Error('World synthesis output isolation failed: '+String(error?.message??error));
+ }
+ function openOutput(){
+  if(!output)return;
+  try{
+   if(!connected){output.connect(ctx.destination);connected=true;}
+   assignNow(output.gain,1,ctx);
+  }catch(e){try{isolate();}catch{}throw e;}
+ }
+
  const noise=makeNoise(ctx),voices=Array.from({length:LIMIT},()=>buildVoice(ctx,master,noise));
  return {update(plan,volume=.55){
   smooth(master.gain,plan?.measured?clamp(volume)*.34:0,ctx,.12);
@@ -81,19 +109,68 @@ function graph(ctx){
    if(v.panner.pan)smooth(v.panner.pan,p.pan,ctx);
    smooth(v.lfo.frequency,p.pulse,ctx);smooth(v.depth.gain,p.depth,ctx);
   }
- },quiet(){smooth(master.gain,0,ctx,.035);},dispose(){voices.forEach(v=>v.dispose());master.disconnect();limiter.disconnect();}};
+ },quiet(){smooth(master.gain,0,ctx,.035);},isolate,openOutput,dispose(){try{isolate();}finally{voices.forEach(v=>v.dispose());master.disconnect();limiter.disconnect();}}};
+}
+// Best-effort device-buffer settling advisory, not acoustic silence proof.
+// Already-rendered OS/device buffers cannot be recalled by a JS graph.
+function outputSettleMs(ctx){
+ if(!ctx)return 0;
+ const latency=k=>finite(ctx[k])&&ctx[k]>=0?ctx[k]:0;
+ const quantum=finite(ctx.sampleRate)&&ctx.sampleRate>0?128/ctx.sampleRate:0;
+ return Math.ceil(1000*(latency('baseLatency')+latency('outputLatency')+2*quantum));
 }
 export function createWorldSynth(){
- let ctx=null,g=null,enabled=true,volume=.55,failed=false;
- return {get enabled(){return enabled},get volume(){return volume},get state(){return failed?'unavailable':!ctx||ctx.state!=='running'?'waiting':'ready'},
-  setEnabled(v){enabled=!!v;if(!enabled)g?.quiet();},
+ let ctx=null,g=null,enabled=true,volume=.55,failed=false,isolated=false,generation=0,readyGeneration=-1;
+ const authorized=(epoch,c,graphRef)=>enabled&&!isolated&&generation===epoch&&ctx===c&&g===graphRef;
+ return {get enabled(){return enabled},get volume(){return volume},get isolated(){return isolated},
+  get state(){return failed?'unavailable':!enabled||isolated||!ctx||ctx.state!=='running'||readyGeneration!==generation?'waiting':'ready'},
+  setEnabled(v){
+   // An acquisition fence cannot be bypassed by a late or accidental enable.
+   if(isolated){enabled=false;return false;}
+   const next=!!v;if(next!==enabled){generation++;readyGeneration=-1;enabled=next;}
+   if(!enabled)g?.quiet();return enabled;
+  },
   setVolume(v){volume=unit(v,.55);},
-  async unlock(){if(!enabled)return false;try{
-   const C=globalThis.AudioContext??globalThis.webkitAudioContext;if(!C)throw Error('Web Audio未対応');
-   if(!ctx){ctx=new C();g=graph(ctx);}if(ctx.state!=='running')await ctx.resume();failed=false;return ctx.state==='running';
-  }catch{failed=true;return false;}},
-  update(plan){if(enabled&&ctx?.state==='running')g.update(plan,volume);else g?.quiet();},
-  quiet(){g?.quiet();},dispose(){g?.dispose();if(ctx&&ctx.state!=='closed')void ctx.close();ctx=null;g=null;}
+  isolateOutput(){
+   // Synchronous authority revocation before awaiting anything. The live
+   // graph's downstream gate is zeroed and detached, including any limiter
+   // tail. A stale resume may change AudioContext.state, never the gate.
+   generation++;readyGeneration=-1;isolated=true;enabled=false;
+   g?.isolate();
+   return {settleMs:outputSettleMs(ctx),isolated:true};
+  },
+  releaseOutput(){
+   if(isolated){isolated=false;enabled=false;generation++;readyGeneration=-1;}
+   // Never reconnect, unlock, enable or schedule audio on release.
+   return {isolated,enabled};
+  },
+  async unlock(){
+   if(!enabled||isolated)return false;
+   const epoch=generation;let c=null,graphRef=null;
+   try{
+    const C=globalThis.AudioContext??globalThis.webkitAudioContext;if(!C)throw Error('Web Audio未対応');
+    if(!ctx){
+     // Publish context/graph only after successful construction. A partial
+     // graph has no destination connection and is closed on failure.
+     const next=new C();try{const nextGraph=graph(next,{liveOutput:true});ctx=next;g=nextGraph;}
+     catch(e){if(next.state!=='closed')try{void next.close();}catch{}throw e;}
+    }
+    c=ctx;graphRef=g;
+    if(c.state!=='running')await c.resume();
+    if(!authorized(epoch,c,graphRef)||c.state!=='running')return false;
+    graphRef.openOutput();readyGeneration=epoch;failed=false;return true;
+   }catch{
+    if(generation===epoch&&enabled&&!isolated){failed=true;readyGeneration=-1;}
+    return false;
+   }
+  },
+  update(plan){if(enabled&&!isolated&&ctx?.state==='running'&&readyGeneration===generation)g.update(plan,volume);else g?.quiet();},
+  quiet(){g?.quiet();},
+  dispose(){
+   generation++;readyGeneration=-1;enabled=false;
+   const oldContext=ctx,oldGraph=g;ctx=null;g=null;
+   try{oldGraph?.dispose();}finally{if(oldContext&&oldContext.state!=='closed')void oldContext.close();}
+  }
  };
 }
 export async function renderWorldSynthesisWav(plan,{seconds=12,rate=24000,volume=.55}={}){
