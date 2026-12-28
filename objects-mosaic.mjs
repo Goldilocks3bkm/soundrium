@@ -1,4 +1,6 @@
 import {intentOf,visualRecipe} from './scene-intent.mjs';
+import {exhaustPreparation} from './m10-staged-preparation.mjs';
+import {createSceneDisposer} from './render-stability.mjs';
 import * as THREE from './vendor/three.module.min.js';
 import { sceneRecipe,stateAt,paintAt,MARK_COLORS,RECIPE_VERSION } from './scene-recipe-mosaic.mjs';
 import {mosaicParts} from './mosaic-parts.mjs';
@@ -185,41 +187,75 @@ export function mosaicAnchorPose(n,recipe,st,base,anchorY){
  const angle=mosaicLeanAngle(recipe,st,n.zone),isSky=n.zone==='sky';
  return new THREE.Vector3(n.x-anchorY*st.growthScale*Math.sin(angle)+(isSky?st.bend*.7:0),base+anchorY*st.growthScale*Math.cos(angle),n.z);
 }
+// The detached builder keeps exactly the old planner and batch order. The
+// caller owns the complete Group only after the generator returns; cancellation
+// of a partially built Group never touches the committed scene.
 export function buildObjects(world,terrain,style='garden'){
+ return exhaustPreparation(buildObjectsSteps(world,terrain,style));
+}
+export function* buildObjectsSteps(world,terrain,style='garden'){
  const g=new THREE.Group();g.name='Soundrium scene recipes · flora and sky';
  const abstract=style==='abstract', batches=new Map(),loc=new Map(),recipes=new Map(),anchorInfo=new Map(), valid=world.nodes.filter(n=>n.valid===true&&!n.notComparable&&n.zone);
- for(const n of valid){
-  const projected=visualRecipe(n),recipe=intentOf(n)?projected:projected?.version===RECIPE_VERSION?projected:sceneRecipe(n);if(!recipe)continue;const base=n.zone==='sky'?n.y:terrain.userData.heightAt(n.x,n.z);
-  const {parts,anchorY}=planMosaicObject(n,recipe,abstract,terrain);if(recipe.m6&&n.zone==='sky'&&!parts.length)continue;const m7Reveal=usesM7X5LocalReveal(n,recipe);recipes.set(n.id,recipe);loc.set(n.id,new THREE.Vector3(n.x,base+anchorY,n.z));anchorInfo.set(n.id,{n,base,anchorY,m7Reveal});
+ const progress=(stage,label,done,total)=>({stage,label:label+' '+done+' / '+total,done,total,cooperative:true});
+ const disposePartial=createSceneDisposer(null);
+ let complete=false,pendingMaterial=null,pendingGeometry=null,pendingMesh=null;
+ try{
+ function planOne(n){
+  const projected=visualRecipe(n),recipe=intentOf(n)?projected:projected?.version===RECIPE_VERSION?projected:sceneRecipe(n);if(!recipe)return;const base=n.zone==='sky'?n.y:terrain.userData.heightAt(n.x,n.z);
+  const {parts,anchorY}=planMosaicObject(n,recipe,abstract,terrain);if(recipe.m6&&n.zone==='sky'&&!parts.length)return;const m7Reveal=usesM7X5LocalReveal(n,recipe);recipes.set(n.id,recipe);loc.set(n.id,new THREE.Vector3(n.x,base+anchorY,n.z));anchorInfo.set(n.id,{n,base,anchorY,m7Reveal});
   function addPart(p,role='legacy'){const key=p.type+'|'+(p.selectable===false?'no':'yes')+(role==='legacy'?'':'|'+role);if(!batches.has(key))batches.set(key,[]);batches.get(key).push({...p,n,recipe,base});}
   for(const p of parts)addPart(p,m7Reveal?'complete':'legacy');
   if(m7Reveal)addPart(m7PrefixPlan(.95).parts[0],'prefix');
+ }
+ for(let i=0;i<valid.length;i++){
+  planOne(valid[i]);
+  // One exact plan may itself be expensive (especially R3 wall validation).
+  // The yield is a safe boundary, NOT a claimed per-node time bound.
+  yield progress('objects-plan','花や木の形を準備しています',i+1,valid.length);
  }
  // With large gardens, reduce only surface tessellation: no observation or mark is removed.
  const low=valid.length>64;
  const shapes={stem:()=>new THREE.CylinderGeometry(.68,1,1,low?5:7),line:()=>new THREE.CylinderGeometry(1,1,1,low?4:5),cone:()=>new THREE.ConeGeometry(1,1,low?9:12),sphere:()=>new THREE.SphereGeometry(1,low?8:11,low?6:8),cap:()=>new THREE.SphereGeometry(1,low?12:16,low?6:8,0,Math.PI*2,0,Math.PI/2),cloud:()=>new THREE.SphereGeometry(1,low?8:11,low?5:7),leafglass:()=>petalGeo(low),iceShard:()=>new THREE.OctahedronGeometry(1,0),seedglass:()=>petalGeo(low),rayglass:()=>new THREE.OctahedronGeometry(1,0),mistglass:()=>new THREE.SphereGeometry(1,low?8:12,6),petal:()=>petalGeo(low),fold:foldedGeo,crescent:()=>crescentGeo(low),prism:()=>new THREE.CylinderGeometry(1,1,1,6),gem:()=>new THREE.OctahedronGeometry(1,0),drop:()=>new THREE.OctahedronGeometry(1,0),ring:()=>new THREE.TorusGeometry(1,.026,low?3:4,low?18:26),bell:()=>bellGeo(low),swirl:()=>swirlGeo(low),spiral:()=>spiralGeo(low)};
  const active=[],temp=new THREE.Object3D(),v=new THREE.Vector3(),q=new THREE.Quaternion(),sway=new THREE.Quaternion(),zaxis=new THREE.Vector3(0,0,1),color=new THREE.Color();
+ let batchDone=0;
  for(const [key,entries] of batches){
   const [type,pick,role='legacy']=key.split('|');const glass=['leafglass','iceShard','seedglass','rayglass','mistglass'].includes(type);const light=['cloud','drop','ring'].includes(type);const paper=type==='fold'||type==='crescent';const mat=glass?new THREE.MeshStandardMaterial({color:0xffffff,roughness:.48,metalness:.03,transparent:type!=='leafglass',opacity:type==='mistglass'?.26:type==='rayglass'?.56:type==='leafglass'?1:.79,depthWrite:type==='leafglass',side:THREE.DoubleSide}):light?new THREE.MeshBasicMaterial({color:0xffffff,toneMapped:false,transparent:type==='cloud'||type==='ring',opacity:type==='cloud'?.79:type==='ring'?.68:1,depthWrite:type!=='cloud'&&type!=='ring'}):new THREE.MeshStandardMaterial({color:0xffffff,roughness:.78,metalness:abstract?.13:0,side:paper?THREE.DoubleSide:THREE.FrontSide});
-  const mesh=new THREE.InstancedMesh(shapes[type](),mat,entries.length);mesh.name=type;mesh.userData={nodeIds:entries.map(e=>e.n.id),selectable:pick==='yes'};
+  pendingMaterial=mat;pendingGeometry=shapes[type]();
+  const mesh=new THREE.InstancedMesh(pendingGeometry,pendingMaterial,entries.length);pendingMesh=mesh;
+  mesh.name=type;mesh.userData={nodeIds:entries.map(e=>e.n.id),selectable:pick==='yes'};
   if(entries.some(e=>e.x5Structural))mesh.userData.x5PartIds=entries.map(e=>e.x5Structural?e.partId:null);
   if(role!=='legacy'){mesh.userData.m7RevealRole=role;const cast=mesh.raycast.bind(mesh);mesh.raycast=(ray,hits)=>{if(mesh.visible&&mesh.userData.selectable)cast(ray,hits);};}
-  mesh.frustumCulled=false;g.add(mesh);active.push({mesh,entries,role});
+  mesh.frustumCulled=false;g.add(mesh);
+  pendingMesh=pendingGeometry=pendingMaterial=null;
+  active.push({mesh,entries,role});
+  yield progress('objects-batch','造形の組を準備しています',++batchDone,batches.size);
  }
- function update(phase,reduce=false){
-  const reveal=m7RevealPhase(phase,{completeMode:reduce}),states=new Map(),paints=new Map();for(const [id,r] of recipes){const info=anchorInfo.get(id);
-   if(info.m7Reveal&&!reveal.revealComplete){loc.delete(id);continue;}
-   const st=m6SkyState(info.n,r,stateAt(r,info.m7Reveal?1:reduce?.5:phase));states.set(id,st);const paint=paintAt(r,st,abstract);paints.set(id,{accent:paint.accent?asColor(paint.accent):null,mix:paint.mix});
-   const {n,base,anchorY}=anchorInfo.get(id);
-   // Same anchor Map instance; update its contents to the observed-local pose.
-   const p=mosaicAnchorPose(n,r,st,base,anchorY);if(loc.has(id))loc.get(id).copy(p);else loc.set(id,p);}
+ const stateChunk=32,instanceChunk=128;
+ // The visible animation still runs synchronously; only the initial
+ // transformation/colour initialization of this DETACHED group can yield.
+ function* updateSteps(phase,reduce=false,staged=false){
+  const reveal=m7RevealPhase(phase,{completeMode:reduce}),states=new Map(),paints=new Map();let stateDone=0;
+  for(const [id,r] of recipes){const info=anchorInfo.get(id);
+   if(info.m7Reveal&&!reveal.revealComplete){loc.delete(id);}
+   else{
+    const st=m6SkyState(info.n,r,stateAt(r,info.m7Reveal?1:reduce?.5:phase));states.set(id,st);const paint=paintAt(r,st,abstract);paints.set(id,{accent:paint.accent?asColor(paint.accent):null,mix:paint.mix});
+    const {n,base,anchorY}=anchorInfo.get(id);
+    // Same anchor Map instance; update its contents to the observed-local pose.
+    const p=mosaicAnchorPose(n,r,st,base,anchorY);if(loc.has(id))loc.get(id).copy(p);else loc.set(id,p);
+   }
+   if(staged&&(++stateDone%stateChunk===0||stateDone===recipes.size))yield progress('objects-anchors','花や木の位置を準備しています',stateDone,recipes.size);
+  }
+  const instanceTotal=staged?active.reduce((sum,b)=>sum+b.entries.length,0):0;
+  let instanceDone=0;
   for(const {mesh,entries,role} of active){
-   if(role==='complete'){mesh.visible=reveal.revealComplete;if(!mesh.visible)continue;}
+   if(role==='complete'){mesh.visible=reveal.revealComplete;if(!mesh.visible){if(staged)instanceDone+=entries.length;continue;}}
    if(role==='prefix'){
     mesh.visible=!reveal.revealComplete&&reveal.completedBins>0;
     if(mesh.visible)for(let i=0;i<entries.length;i++){
      const e=entries[i];temp.position.set(e.n.x,e.base+reveal.neutralHeight*.5,e.n.z);temp.scale.set(reveal.neutralRadius,reveal.neutralHeight,reveal.neutralRadius);temp.quaternion.identity();temp.updateMatrix();mesh.setMatrixAt(i,temp.matrix);mesh.setColorAt(i,e.c);
+     if(staged&&(++instanceDone%instanceChunk===0))yield progress('objects-instances','造形の姿と色を準備しています',instanceDone,instanceTotal);
     }if(mesh.visible){mesh.instanceMatrix.needsUpdate=true;if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;}
+    else if(staged)instanceDone+=entries.length;
     continue;
    }
    for(let i=0;i<entries.length;i++){
@@ -232,11 +268,31 @@ export function buildObjects(world,terrain,style='garden'){
     temp.position.set(e.n.x+v.x,e.base+v.y,e.n.z+v.z);temp.scale.set(e.sx*grow*bloom*localScale*(e.groundRing?1+st.glow*.3:1),e.sy*grow*(e.bloom?.7+.3*bloom:1)*(e.groundRing?1+st.glow*.3:1),e.sz*grow*bloom*localScale);
     if(e.q)q.copy(e.q);else q.setFromEuler(new THREE.Euler(e.rx||0,e.ry||0,e.rz||0));temp.quaternion.copy(sway).multiply(q);temp.updateMatrix();mesh.setMatrixAt(i,temp.matrix);
     color.copy(e.c);const paint=paints.get(e.n.id);if(e.recipe.m6){if(e.light&&!e.mark)m6ColorLightness(color,st.glow*.16,color);}else{if(e.bloom&&!e.mark&&paint.accent)color.lerp(paint.accent,paint.mix);if(e.light)color.lerp(new THREE.Color('#fff5c9'),st.glow*.45);}mesh.setColorAt(i,color);
+    if(staged&&(++instanceDone%instanceChunk===0))yield progress('objects-instances','造形の姿と色を準備しています',instanceDone,instanceTotal);
    }mesh.instanceMatrix.needsUpdate=true;if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;
   }
+  if(staged&&instanceDone%instanceChunk!==0)yield progress('objects-instances','造形の姿と色を準備しています',instanceDone,instanceTotal);
  }
- update([...anchorInfo.values()].some(x=>x.m7Reveal)?1:0);
+ function update(phase,reduce=false){exhaustPreparation(updateSteps(phase,reduce));}
+ yield* updateSteps([...anchorInfo.values()].some(x=>x.m7Reveal)?1:0,false,true);
  // Bounding data includes dynamic maximum motion; picking relies on these instance matrices.
- for(const {mesh} of active){mesh.computeBoundingSphere();if(mesh.boundingSphere)mesh.boundingSphere.radius+=5}
- g.userData={recipeVersion:RECIPE_VERSION,tessellation:low?'bounded-large-garden':'standard',positions:loc,recipes,groundDisplayed:valid.filter(n=>n.zone!=='sky').length,skyDisplayed:valid.filter(n=>n.zone==='sky'&&recipes.has(n.id)).length,update};return g;
+ let boundsDone=0;
+ for(const {mesh} of active){
+  mesh.computeBoundingSphere();if(mesh.boundingSphere)mesh.boundingSphere.radius+=5;
+  yield progress('objects-bounds','選べる造形の範囲を準備しています',++boundsDone,active.length);
+ }
+ g.userData={recipeVersion:RECIPE_VERSION,tessellation:low?'bounded-large-garden':'standard',positions:loc,recipes,groundDisplayed:valid.filter(n=>n.zone!=='sky').length,skyDisplayed:valid.filter(n=>n.zone==='sky'&&recipes.has(n.id)).length,update};
+ complete=true;return g;
+ }finally{
+  if(!complete){
+   // Only resources owned by this detached builder; the terrain and the old
+   // world belong to their callers and are never traversed here.
+   if(pendingMesh?.parent===g)pendingMesh=pendingGeometry=pendingMaterial=null;
+   try{if(pendingMesh)pendingMesh.dispose();}finally{
+    try{pendingGeometry?.dispose();}finally{
+     try{pendingMaterial?.dispose();}finally{disposePartial(g);}
+    }
+   }
+  }
+ }
 }

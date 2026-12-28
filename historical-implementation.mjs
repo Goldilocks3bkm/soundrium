@@ -1,3 +1,3 @@
 export const HISTORICAL_IMPLEMENTATION_TOKEN='332bbb3817d4c9e18915703fe067380f4326271c190d9804f83b5a0fef2f81df';
 // Immutable M5.11 identifier above. Only current code uses the distinct token below.
-export const CURRENT_HISTORICAL_IMPLEMENTATION_TOKEN='61fc60a0edb9fe7267d8249c93e3e5106b104e1affab406837c53f9cc567fc81';
+export const CURRENT_HISTORICAL_IMPLEMENTATION_TOKEN='5cfbb60ee36ac7cfe55c220ced1c543a5d79fb1d26d2ba56c25c0ba3dd1b60db';

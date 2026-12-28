@@ -176,7 +176,28 @@ export async function analyzeWavBlob(blob,{onProgress,signal,metadataBudgetBytes
   return analyzeCore({...w,frames:w.frameCount},{hash,onProgress,signal,metadataBudgetBytes,previewProgress,
     sampleFor:(a,b)=>readPcmSpan(blob,w,a,b,{signal}),validateTail:(start)=>validateFloatSpan(blob,w,start,w.frameCount,{signal})});
 }
-async function analyzeCore(wav,{hash,onProgress,signal,metadataBudgetBytes,previewProgress,sampleFor,validateTail}){
+// Detached range worker: same immutable original Blob and globally
+// verified full SHA, absolute frames. Caller must verify the aggregate
+// result and full tail before use. Never expose a partial result as a world.
+export async function analyzeWavVerifiedRange(blob,{hash,startSecond,endSecond,signal,metadataBudgetBytes=MAX_PROJECT_METADATA_BYTES}={}){
+  if(typeof hash!=='string'||!/^[a-f0-9]{64}$/.test(hash))throw Error('full-source SHA is required');
+  const w=await readSourceHeader(blob,{signal}),count=Math.floor(w.frameCount/w.sampleRate);
+  if(!Number.isSafeInteger(startSecond)||!Number.isSafeInteger(endSecond)||startSecond<0||endSecond<=startSecond||endSecond>count)throw RangeError('invalid complete-second range');
+  return analyzeCore({...w,frames:w.frameCount},{hash,signal,metadataBudgetBytes,startSecond,endSecond,
+    sampleFor:(a,b)=>readPcmSpan(blob,w,a,b,{signal}),validateTail:async()=>{}});
+}
+// Worker-private numerical block before complete original SHA is known.
+// Internal placeholder has final ID length for exact byte budgeting; never
+// returned. The caller must bind every row to the verified original hash.
+export async function analyzeWavUnboundRange(blob,{startSecond,endSecond,signal,metadataBudgetBytes=MAX_PROJECT_METADATA_BYTES}={}){
+  const w=await readSourceHeader(blob,{signal}),count=Math.floor(w.frameCount/w.sampleRate);
+  if(!Number.isSafeInteger(startSecond)||!Number.isSafeInteger(endSecond)||startSecond<0||endSecond<=startSecond||endSecond>count)throw RangeError('invalid complete-second range');
+  const marker='0'.repeat(64);
+  const r=await analyzeCore({...w,frames:w.frameCount},{hash:marker,signal,metadataBudgetBytes,startSecond,endSecond,sampleFor:(a,b)=>readPcmSpan(blob,w,a,b,{signal}),validateTail:async()=>{}});
+  checkAbort(signal);
+  return {...r,hash:null,fragments:r.fragments.map(({id,...f})=>{if(id!==marker+':'+f.startFrame+':'+f.endFrame)throw Error('unbound range identity');return f})};
+}
+async function analyzeCore(wav,{hash,onProgress,signal,metadataBudgetBytes,previewProgress,sampleFor,validateTail,startSecond=0,endSecond=null}){
   checkAbort(signal);
   if(!Number.isSafeInteger(metadataBudgetBytes)||metadataBudgetBytes<=0)throw new Error("観測台帳の残容量が不足しています。");
   const cap=Math.min(MAX_PROJECT_METADATA_BYTES,metadataBudgetBytes),encoder=new TextEncoder();
@@ -195,7 +216,7 @@ async function analyzeCore(wav,{hash,onProgress,signal,metadataBudgetBytes,previ
   if(metadataBytes>cap)throw new Error("観測台帳の残容量が不足しています。");
   onProgress?.(0,{done:0,total:count});
   const pcm=Array.from({length:channels},()=>new Float64Array(sampleRate));
-  for(let i=0;i<count;i++){
+  for(let i=startSecond;i<(endSecond??count);i++){
     checkAbort(signal);const startFrame=i*sampleRate,endFrame=startFrame+sampleRate;
     const sampleForSecond=await sampleFor(startFrame,endFrame);
     let e=0, clipCount=0, peak=0;

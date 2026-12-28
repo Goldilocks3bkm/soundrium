@@ -25,9 +25,10 @@ import {drawContradiction,CONTRAST_COLORS} from './contradiction-visual.mjs';
 import {pageSlice} from './list-pages.mjs';
 import * as THREE from './vendor/three.module.min.js';
 import {analyzeWavBlob} from './m10-audio-analysis.mjs';
-import {preflightImport,assertMetadataBudget} from './import-preflight.mjs';
+import {preflightImport,assertMetadataBudget,projectMetadataBytes} from './import-preflight.mjs';
 import {mountCaptureDiagnostics} from './capture-diagnostics.mjs';
-let captureDiagnosticsPanel=null;
+import {readDWorldCapacityLight,mountDWorldCapacity,summarizeDImportIssue} from './m11-d-capacity.mjs';
+let captureDiagnosticsPanel=null,lastDImportIssue=null;
 import {compileLayeredWorld} from './layered-world.mjs';
 import {loadProject,readProjectRevision,reconcileUncertainAppend,appendAsset,saveMeta,importProject,upgradeProjectAppearance,attachShortLedger} from './project-store.mjs';
 import {mountFlowerActions,updateFlowerActions,mountCapturePrimary,updateCapturePrimary,mountObservatoryShelf,setReason} from './m9-interactions-ui.mjs';
@@ -83,7 +84,7 @@ import {buildWorldrium as buildWorldriumRich} from './worldrium-rich.mjs';
 import {attachRecipes as attachRecipesPaper,RECIPE_VERSION as PAPER_VERSION,FAMILY_LABEL as PAPER_LABEL,stateAt as paperStateAt,paintAt as paperPaintAt} from './scene-recipe-paper.mjs';
 import {attachRecipes as attachRecipesMosaic,RECIPE_VERSION as MOSAIC_VERSION,FAMILY_LABEL as MOSAIC_LABEL,stateAt as mosaicStateAt,paintAt as mosaicPaintAt} from './scene-recipe-mosaic.mjs';
 import {buildTerrain as buildTerrainMosaic} from './terrain-mosaic.mjs';
-import {buildObjects as buildObjectsMosaic} from './objects-mosaic.mjs';
+import {buildObjects as buildObjectsMosaic,buildObjectsSteps as buildObjectsMosaicSteps} from './objects-mosaic.mjs';
 import {buildAtmosphere as buildAtmosphereMosaic} from './atmosphere-mosaic.mjs';
 import {buildPhenomena as buildPhenomenaMosaic} from './phenomena-mosaic.mjs';
 import {buildWorldrium as buildWorldriumMosaic} from './worldrium-mosaic.mjs';
@@ -131,6 +132,7 @@ import {compileCompositeLens,rankCompositeNeighbors,canonicalWeights,weightKey,D
 import {buildGroundCoverPlan,buildGroundCoverLayer} from './ground-cover-mosaic.mjs';
 import {buildSkyWeavePlan,buildSkyWeaveLayer} from './sky-weave.mjs';
 import {buildLandformsPlan,buildLandformsLayer} from './landforms-weave.mjs';
+import {prepareCooperativeLandformsCandidate} from './m11-landforms-cooperative.mjs';
 import {attachSwirlForms,SWIRL_APPEARANCE,SWIRL_LABEL,visualFamily} from './swirl-forms.mjs';
 import {compileSceneIntents,compileM6SceneIntents,visualRecipe} from './scene-intent.mjs';
 import {M6_APPEARANCE} from './m6-visual-affinity.mjs';
@@ -165,6 +167,8 @@ import {mountWorldGuide} from './world-guide-ui.mjs';
 import {runStagedPreparation,exhaustPreparation,abortPreparation,yieldPreparationFrame} from './m10-staged-preparation.mjs';
 import {restoreWorldBasePrototypes} from './m10-world-base.mjs';
 import {supportsWorldArt,WORLD_ART_PROTOCOL} from './m10-world-art.mjs';
+import {supportsRevisionAppend} from './m11-revision-context.mjs';
+import {createRevisionWorkerSession} from './m11-revision-worker-client.mjs';
 import {mountLiveInline} from './m10-live-inline.mjs';
 import {planAutoStroll,createAutoStrollController} from './m10-auto-stroll-plan.mjs';
 import {createExteriorModal,exteriorEntryGate,exteriorStopChoice} from './m10-exterior-modal.mjs';
@@ -297,7 +301,7 @@ const familyName=n=>{
 };
 let groundCoverPlan=null,groundCoverLayer=null,groundCoverKey=null;
 let skyWeavePlan=null,skyWeaveLayer=null,skyWeaveKey=null;
-let landformsPlan=null,landformsLayer=null,landformsKey=null;
+let landformsPlan=null,landformsLayer=null,landformsKey=null,pendingLandformsAdoption=null;
 let m7SheetPlan=null,m7SheetLayer=null,m7SheetPlanKey=null,m7SheetLayerKey=null,m7CachedPlan=null,m7PlanBuilt=false,r2EvidencePlan=null,m7SheetJob=null,m7SheetJobSerial=0,m7SheetIssue=null;
 let rootsEnabled=false,rootsPlan=null,rootsLayer=null,rootsKey=null;
 let lodEnabled=false,lodStats=null,lodGroup=null;
@@ -748,7 +752,8 @@ function* prepareWorldSteps(nextFragments,nextCal,nextLens=lens,nextStyle=style,
   if(renderer||cpu){
    groups.push(pipeline.terrain(art,nextStyle));yield {stage:"terrain",label:"新しい大地を組み立てています"};
    groups.push(pipeline.atmosphere(art,nextStyle));yield {stage:"atmosphere",label:"新しい空を組み立てています"};
-   groups.push(pipeline.objects(art,groups[0],nextStyle));yield {stage:"objects",label:"花や木を組み立てています"};
+   const preparedObjects=pipeline.objects===buildObjectsMosaic?(yield* buildObjectsMosaicSteps(art,groups[0],nextStyle)):pipeline.objects(art,groups[0],nextStyle);
+   groups.push(preparedObjects);yield {stage:"objects",label:"花や木を組み立てています"};
    groups.push(buildMap(next));yield {stage:"map",label:"観測地図を組み立てています"};
    groups.push(pipeline.phenomena(art,groups[0],nextStyle));yield {stage:"phenomena",label:"光や現象を組み立てています"};
    if(renderer){groups.push(pipeline.sphere(art,groups[0],nextStyle));yield {stage:"sphere",label:"世界球を組み立てています"};}
@@ -800,6 +805,8 @@ async function prepareNumericalBase({fragments,calibration,rows,shortCals,lens,s
 
 
 function commitWorld(prepared,resetCamera=false){
+ pendingLandformsAdoption=prepared.landformsCandidate??null;
+ try{
  adoptionStartedWorlds.add(prepared);
  clearWorldviewFrame();
  closeMicroWorld();cancelMicro(false);closeDirectBloom();closeRecurrencePair();
@@ -818,6 +825,7 @@ function commitWorld(prepared,resetCamera=false){
  $('lensBtn').querySelector('span').textContent=lens==='coarse'?'粗い響き':'細かな響き';
  $('styleBtn').querySelector('span').textContent=mixedAppearance(appearanceVersion)&&worldScale===1000?(style==='garden'?'朝の顔料':'宵の顔料'):(style==='garden'?'庭の配色':'光の配色');
  if(selected){selected=world.nodes.find(n=>n.id===selected.id)||null;renderSelected();refreshSelectionMarkers();}refreshMacroState();refreshMacroAccent();refreshStereoWorld();refreshGroundCover();refreshSkyWeave();refreshLandforms();refreshM7Sheets();refreshRoots();updateProjectBadge();
+ }finally{pendingLandformsAdoption=null;}
 }
 function rebuild(resetCamera=false){commitWorld(prepareWorld(fragments,calByLens),resetCamera)}
 function getPos(n){if(!n||n.notComparable||!worldById.has(n.id)||n.visualUnsupported&&(sphereMode!=='off'||view!=='map'))return null;if((sphereMode!=='off'||view!=='map')&&usesM7X5LocalReveal(n,visualRecipe(n))&&!m7RevealPhase(phase).revealComplete)return null;if(sphereMode!=='off')return worldrium?.userData.positions.get(n.id)||sphereAnchor(n,terrain,objects?.userData.positions.get(n.id));if(view==='map')return new THREE.Vector3(n.x,n.y,n.z);return objects?.userData.positions.get(n.id)||null}
@@ -1148,7 +1156,7 @@ function refreshLandforms(){
  if(key&&landformsKey&&key.every((x,i)=>x===landformsKey[i])||!key&&!landformsKey)return;
  cpu?.clearWeaveCaches?.();sphereCPU?.clearWeaveCaches?.();
  if(landformsLayer){landformsLayer.userData.dispose();landformsLayer.removeFromParent();landformsLayer=null;}
- const next=buildVisualLayer(key,{buildPlan:()=>buildLandformsPlan(renderWorld||world,terrain,style,sphereMode),buildLayer:renderer?buildLandformsLayer:null,addLayer:g=>regionRoot.add(g),disposeLayer:g=>g.userData.dispose()});
+ const next=buildVisualLayer(key,{buildPlan:()=>pendingLandformsAdoption?.take(renderWorld||world,terrain,style,sphereMode,view)??buildLandformsPlan(renderWorld||world,terrain,style,sphereMode),buildLayer:renderer?buildLandformsLayer:null,addLayer:g=>regionRoot.add(g),disposeLayer:g=>g.userData.dispose()});
  landformsPlan=next.plan;landformsKey=next.key;landformsLayer=next.layer;
  if(next.error)console.warn('Landforms display unavailable',next.error);showProjectionWarning(next.error?'一部の地形装飾を省略中 · 観測値は保持':null,'land');
 }
@@ -1553,7 +1561,17 @@ async function importFile(file,batch=null,nameHint=null,captureMetadata=null){
   const numericBase=await prepareNumericalBase({fragments:incoming,calibration:wasDemo?{}:calByLens,rows:incomingShort,shortCals:shortCalibrationByScale,lens,scale:nextScale,hiddenSourceHashes:[...hidden],appearance:appearanceVersion,placement:wasDemo?null:placementLens,sourceMetadata:proposedAssets.map(a=>({hash:a.hash,sourceRate:a.analysis.sampleRate,frameCount:a.analysis.frameCount}))},job);
   abortPreparation(job.abort.signal);
   importHUD.update({phase:'prepare',message:numericBase?'新しい景色を組み立てています。今の庭はそのままです。':'端末で数値と景色を順番に準備します。'});
-  prepared=await runStagedPreparation(prepareWorldSteps(incoming,wasDemo?{}:calByLens,lens,style,hidden,appearanceVersion,{rows:incomingShort,scale:nextScale,placement:wasDemo?null:placementLens,sourceAssets:proposedAssets,numericBase}),{signal:job.abort.signal,onStage:step=>{if(importJob===job&&!job.abort.signal.aborted)importHUD.update({phase:'prepare',message:step.label});}});
+  prepared=await runStagedPreparation(prepareWorldSteps(incoming,wasDemo?{}:calByLens,lens,style,hidden,appearanceVersion,{rows:incomingShort,scale:nextScale,placement:wasDemo?null:placementLens,sourceAssets:proposedAssets,numericBase}),{signal:job.abort.signal,isCurrent:()=>importJob===job&&projectRevision===baseRevision&&storageMode===baseStorageMode&&!renderingHalted,onStage:step=>{if(importJob===job&&!job.abort.signal.aborted)importHUD.update({phase:'prepare',message:step.label});}});
+  abortPreparation(job.abort.signal);
+  // G0b.7 research: existing normal walk view only; first demo, placement,
+  // short grain, bird, map and sphere contexts retain their original path.
+  if(typeof prepareCooperativeLandformsCandidate==='function'&&!wasDemo&&nextScale===1000&&prepared.chosenPlacement===null&&sphereMode==='off'&&view==='walk'&&landAppearances.has(appearanceVersion)&&prepared.groups[0]&&(renderer||cpu)){
+   const candidateStyle=style,candidateMode=sphereMode,candidateView=view;
+   const current=()=>importJob===job&&projectRevision===baseRevision&&storageMode===baseStorageMode&&!renderingHalted&&style===candidateStyle&&sphereMode===candidateMode&&view===candidateView;
+   importHUD.update({phase:'prepare',message:'大地の装飾を準備しています。今の庭はそのままです。'});
+   try{prepared.landformsCandidate=await prepareCooperativeLandformsCandidate(prepared.art||prepared.next,prepared.groups[0],candidateStyle,candidateMode,candidateView,{signal:job.abort.signal,isCurrent:current,onStage:step=>{if(current()&&!job.abort.signal.aborted)importHUD.update({phase:'prepare',message:step.label});}});}
+   catch(error){abortPreparation(job.abort.signal);if(!current())throw error;console.warn('Detached landforms preparation unavailable; use exact existing plan',error);}
+  }
   abortPreparation(job.abort.signal);
   const assertImportBase=()=>{
    if(renderingHalted||storageMode!==baseStorageMode||importJob!==job||projectRevision!==baseRevision||baseAssetOrder.join('|')!==[...assets.keys()].join('|'))throw Error('世界または表示の状態が変わったため、元録音を保持して追加を中断しました。');
@@ -1575,6 +1593,9 @@ async function importFile(file,batch=null,nameHint=null,captureMetadata=null){
  }catch(e){
   error=e;releaseUnadopted(prepared);
   const outcome=classifyImportOutcome({durable,displayed:false,adopting:!!prepared&&adoptionStartedWorlds.has(prepared),temporary,errorCode:e?.code});
+  if(outcome===IO.NOT_ADDED&&typeof summarizeDImportIssue==='function'&&typeof lastDImportIssue!=='undefined'){
+   const issue=summarizeDImportIssue(e);if(issue)lastDImportIssue=issue;
+  }
   if([IO.UNKNOWN,IO.SAVED_VIEW_ERROR,IO.TEMPORARY_VIEW_ERROR].includes(outcome)){
    storageMode='blocked';
    pendingImport={file,record,baseRevision,baseAssetOrder,nameHint,captureMetadata,outcome,check:null};
@@ -2270,8 +2291,21 @@ function renderImportRecovery(){
  }
  if(c?.state==='found'&&c.verifiedOriginal)body.append(panelButton(c.revisionConflict?'最新の世界を開く（書き換えません）':'確認した世界を開く',()=>void reopenVerifiedImport(),pendingImportBusy));
 }
+function renderDWorldCapacity(){
+ // Existing VM/read-only test harnesses can omit the presentation helper.
+ if(typeof readDWorldCapacityLight!=='function'||typeof mountDWorldCapacity!=='function'||typeof metaFor!=='function')return;
+ const rows=[...assets.values()],rev=projectRevision,kind=panelKind,mode=storageMode;
+ const data=readDWorldCapacityLight({assets:rows,meta:metaFor(),storageMode:mode});
+ mountDWorldCapacity(body,data,{issue:typeof lastDImportIssue==='undefined'?null:lastDImportIssue,
+  isCurrent:()=>info.open&&panelKind===kind&&projectRevision===rev&&storageMode===mode&&
+   assets.size===rows.length&&rows.every(a=>assets.get(a.hash)===a),
+  canMeasure:()=>!captureLive()&&!inlineCaptureActive()&&!busy&&!metaBusy&&!captureAdding,
+  getMetadataBytes:()=>projectMetadataBytes(metaFor(),rows)});
+
+}
 function renderAddSound(){
  body.append(create('p','録音した音を加えると、今の世界が少しずつ育ちます。元の録音は置き換えません。'));
+ if(typeof renderDWorldCapacity==='function')renderDWorldCapacity();
  const tile=create('div',null,'info-card');tile.append(create('b','手元にある音'),create('p','WAVファイルを選んで、元の音と観測を端末に保存。','note'),panelButton('WAVファイルを選ぶ',()=>{info.close();$('file').click()},busy||metaBusy||['checking','blocked','archive'].includes(storageMode)));body.append(tile);
  const mic=create('div',null,'info-card');mic.append(create('b','いま、その場所の音'),create('p','開始ボタンを押した時だけマイクを使う試験版。最大'+CAPTURE_MAX_SECONDS+'秒（残り容量に応じて短縮）、録音後に保存か追加を選べます。','note'),panelButton(captureResult?'未追加の録音を確認':'その場で音を録る（試験版）',()=>openInfo('capture')));body.append(mic);
  const walkCard=create('div',null,'info-card');walkCard.append(create('b','散歩しながら録音'),create('p','今の庭を歩きながら、録音と端末保全を並行します。標準2分、10分は実験。確定した観測は独立した小庭に表示します。公式世界にはまだ追加しません。','note'),panelButton('歩きながら音を録る（試験）',()=>openInfo('live-inline',true),!inlineCaptureCanStart()));body.append(walkCard);
@@ -2425,6 +2459,8 @@ function renderCapture(){
  const ready=create('div',null,'capture-ready');ready.id='captureReady';ready.append(create('b','録れた音をどうする？'),create('p','「世界へ追加」を押すまで観測台帳に保存しません。ページを再読込・終了すると、この未追加の録音は失われます。先に元WAVを保存できます。','note'),panelButton('世界へ追加',()=>void addCapture(),true,'captureAdd'),panelButton('元WAVを端末へ保存',downloadCapture,true,'captureSave'),panelButton('この未追加録音を破棄',requestDiscardCapture,true,'captureDiscard'),panelButton('破棄しない',()=>{captureDiscardArmed=false;updateCapturePanel()},false,'captureUndoDiscard'));card.append(ready);
  if(pendingImport)card.append(panelButton('この画面で保存を確かめる',()=>openInfo('import-recovery'),pendingImportBusy));
  body.append(card,create('p','入力の時刻・チャンネルが変化した場合は、途切れる前までの連続区間だけを保持し、欠けた部分は補いません。画面を離れたりマイクが切断された場合は、安全のため中断することがあります。録音できない場合は今まで通りWAV追加を使えます。周囲の人のプライバシーにも配慮してね。','note'),panelButton('録音の層へ戻る',()=>openInfo('layers'),false,'captureBack'));
+ // Keep the original Stop/Start and recovery card in its former position.
+ if(typeof renderDWorldCapacity==='function')renderDWorldCapacity();
  capturePrimaryUI=mountCapturePrimary(card,{onReconcile:()=>openInfo('import-recovery'),onWorld:()=>info.close()});updateCapturePanel();
 }
 // Separate, read-only observer probe. Not part of the persistent world.
@@ -2871,7 +2907,7 @@ async function drainImportSidecars(){
  if(busy||metaBusy||document.hidden){scheduleImportSidecars();return;}
  const j=importSidecarQueue.shift();activeImportSidecar=j;importSidecarRunning=true;
  let watchdog=null,timedOut=false;
- const resetWatch=()=>{if(watchdog!==null)clearTimeout(watchdog);watchdog=null;if(!document.hidden)watchdog=setTimeout(()=>{timedOut=true;j.cancelled=true;importSidecarStatus={revision:j.after.revision,status:'missing',reason:'派生記録の終了は未確認です。録音は保存済み。録音を追加する前にページを開き直して確認してください。'};importSidecarMissing.set(j.after.revision,importSidecarStatus.reason);finishImportSidecarWaiters(false);updateProjectBadge();if(info.open&&panelKind==='history')openInfo('history');},120000);};
+ const resetWatch=()=>{if(watchdog!==null)clearTimeout(watchdog);watchdog=null;if(!document.hidden)watchdog=setTimeout(()=>{timedOut=true;j.cancelled=true;j.revisionWorker?.cancel();importSidecarStatus={revision:j.after.revision,status:'missing',reason:'派生記録の終了は未確認です。録音は保存済み。録音を追加する前にページを開き直して確認してください。'};importSidecarMissing.set(j.after.revision,importSidecarStatus.reason);finishImportSidecarWaiters(false);updateProjectBadge();if(info.open&&panelKind==='history')openInfo('history');},120000);};
  document.addEventListener('visibilitychange',resetWatch);resetWatch();
  const stages=[
   ['年輪',()=>recordCommittedGrowth(j.before,j.after,{hash:j.sourceHash},j.parentRows,j.shortRowsNew)],
@@ -2942,24 +2978,46 @@ async function recordingRevisionContext(snapshot){
 }
 function recordWorldRevision(before,after,change){const run=revisionQueue.then(()=>commitRevisionEvent(before,after,change));revisionQueue=run.catch(()=>{});return run;}
 async function commitRevisionEvent(before,after,change){
- let key=null,receiptName=null,bundleId=null;
+ let key=null,receiptName=null,bundleId=null,revisionWorker=null;
  try{
   if(change.verifyVisit&&!await change.verifyVisit())return;
   if(change.requireCurrent&&!await sidecarCoreCurrent(after))throw Error('世界の版が変更されました。');
-  const next=await recordingRevisionContext(after);
+  // Only automatic append A, with an exact current-sidecar fence. Other kinds,
+  // explicit visits and legacy/replay contexts retain the old serial path.
+  if(change.kind==='A'&&change.requireCurrent===true&&!change.verifyVisit&&typeof Worker!=='undefined'&&typeof supportsRevisionAppend==='function'&&typeof createRevisionWorkerSession==='function'&&supportsRevisionAppend(before,after)){
+   let worker;try{worker=new Worker('./m11-revision-worker.mjs',{type:'module'});}catch{/* Before dispatch only: unsupported worker may use the original route. */}
+   if(worker){revisionWorker=createRevisionWorkerSession(worker);if(activeImportSidecar?.after===after)activeImportSidecar.revisionWorker=revisionWorker;}
+  }
+  let next;
+  if(revisionWorker){
+   // Old recordingRevisionContext uses the current assets (after append) for
+   // BOTH contexts. deriveAppendEvidence uses the captured change.metadata.
+   const contextMetadata=[...assets].map(([h,a])=>({hash:h,sourceRate:a.analysis.sampleRate,frameCount:a.analysis.frameCount}));
+   const evidenceMetadata=change.metadata??new Map(contextMetadata.map(a=>[a.hash,a]));
+   // Send no file/PCM and no live scene, just the original numerical ledgers.
+   const snap=x=>({appearance:x.appearance,rows:x.rows,grains:x.grains,cals:x.cals,shortCals:x.shortCals});
+   next=await revisionWorker.after({before:snap(before),after:snap(after),contextMetadata,evidenceMetadata,newRows:change.newRows,newGrains:change.newGrains,implementationToken:HISTORICAL_IMPLEMENTATION_TOKEN});
+   if(!await sidecarCoreCurrent(after))throw Error('世界の版が変更されました。');
+  }else next=await recordingRevisionContext(after);
   key=await makeRevisionKey({coreRevision:after.revision,sourceOrder:after.sources,transformVersion:revisionTransform(after.appearance),observationToken:next.observationToken,visitRevision:change.visitRevision??realVisits.revision??0});
   // A unique provisional receipt cannot be confused with another pair E at the same core and visit revision.
   const attempt=crypto.randomUUID();receiptName=pendingRevisionReceipts().length<64?REV_PENDING_V2+attempt:null;
   if(receiptName)try{localStorage.setItem(receiptName,JSON.stringify({key,bundleId:null,attempt}));}catch{}
   await yieldSidecar();if(change.requireCurrent&&!await sidecarCoreCurrent(after))throw Error('世界の版が変更されました。');
-  const prior=await recordingRevisionContext(before);
-  let evidence;
-  if(change.kind==='A'){
+  let prior,evidence;
+  if(revisionWorker){
+   const prepared=await revisionWorker.continue();
+   if(!await sidecarCoreCurrent(after))throw Error('世界の版が変更されました。');
+   prior=prepared.before;evidence=prepared.evidence;
+  }else{
+   prior=await recordingRevisionContext(before);
+   if(change.kind==='A'){
    const metadata=change.metadata??new Map([...assets].map(([h,a])=>[h,{hash:h,sourceRate:a.analysis.sampleRate,frameCount:a.analysis.frameCount}]));
    const macro=compileMacroObservations(after.rows,{structureTimeline:structureTimeline(after.rows),sourceMetadataByHash:metadata});
    evidence=await deriveAppendEvidence({beforeWorld:prior.world,afterWorld:next.world,newRows:change.newRows,newGrains:change.newGrains,macroLedger:macro,beforeCalibration:before.cals,afterCalibration:after.cals});
   }else if(change.kind==='G')evidence=[{kind:'G',affectedIds:[],witnessIds:[],evidence:{fromVersion:revisionTransform(before.appearance),toVersion:revisionTransform(after.appearance)}}];
   else evidence=change.evidence??[];
+  }
   if(!evidence.length){clearRevisionReceipt(receiptName);return;}
   const store=getRevisionStore(),state=await store.read();
   if(change.kind==='E'&&(state.journal.omitted.count||state.journal.records.some(r=>r.bundle.events.some(e=>e.kind==='E'&&evidence.some(x=>x.evidence.pairId===e.evidence.pairId))))){clearRevisionReceipt(receiptName);return;}
@@ -2972,8 +3030,11 @@ async function commitRevisionEvent(before,after,change){
  }catch(e){
   revisionIssue='世界は保存済みですが、新しい年輪の記録を確認できません。欠落を過去の観測として補いません。';
   console.warn('World revision journal could not be committed',e?.code||e?.name);
+  // No valid after-token: route a started worker failure to the existing outer
+  // sidecar missing/gap path, never report a successful empty append or rerun.
+  if(revisionWorker&&!key)throw e;
   if(key&&storageMode==='ready'&&!m8PageInactive&&(!change.requireCurrent||await sidecarCoreCurrent(after))){try{const store=getRevisionStore(),state=await store.read();if(storageMode!=='ready'||m8PageInactive||change.requireCurrent&&!await sidecarCoreCurrent(after))return;revisionJournal=(await store.markGap(key,{expectedGeneration:state.generation,reason:'sidecar-commit-missing:'+(bundleId??receiptName??'unknown')})).journal;clearRevisionReceipt(receiptName);}catch{}}
- }
+ }finally{if(revisionWorker){revisionWorker.cancel();if(activeImportSidecar?.revisionWorker===revisionWorker)delete activeImportSidecar.revisionWorker;}}
  refreshGuide();if(info.open&&panelKind==='history')openInfo('history');
 }
 async function loadRevisionJournal({verifyObservations=true}={}){

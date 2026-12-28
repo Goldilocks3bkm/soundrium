@@ -22,17 +22,38 @@ function unitPositions(type){
 }
 /** Actual standard and low tessellation transformed vertices, not part-center
  * limits. Verify all active local geometry before accepting an X2 plan. */
+// Research-only bounded memo of exact per-part transformed vertex bounds.
+// No recipe/paint/terrain/plan object or mutable Three geometry is reused.
+const BOUND_CAP=8192,boundsCache=new Map();
+let hits=0,misses=0,bypasses=0;
+export const boundMemoStats=()=>({hits,misses,bypasses,size:boundsCache.size});
+export function resetBoundMemo(){boundsCache.clear();hits=misses=bypasses=0;}
+const nkey=v=>Object.is(v,-0)?'-0':String(v);
+function cachedPartBounds(p,q){
+ const values=[p.x,p.y,p.z,p.sx,p.sy,p.sz,q.x,q.y,q.z,q.w];
+ const plain=Object.getPrototypeOf(p)===Object.prototype&&['type','x','y','z','sx','sy','sz'].every(k=>Object.hasOwn(Object.getOwnPropertyDescriptor(p,k)??{},'value'));
+ const key=plain&&typeof p.type==='string'&&Object.getPrototypeOf(q)===T.Quaternion.prototype&&values.every(finite)
+  ?JSON.stringify([p.type,...values.map(nkey)]):null;
+ if(key!==null&&boundsCache.has(key)){const old=boundsCache.get(key);boundsCache.delete(key);boundsCache.set(key,old);hits++;return old;}
+ if(key===null)bypasses++;else misses++;
+ let radius=0,minY=Infinity,maxY=-Infinity,vertices=0;
+ for(const a of unitPositions(p.type)){
+  const v=V(a).multiply(V([p.sx,p.sy,p.sz])).applyQuaternion(q).add(V([p.x,p.y,p.z]));
+  if(!v.toArray().every(finite))return null;vertices++;
+  radius=Math.max(radius,Math.hypot(v.x,v.z));minY=Math.min(minY,v.y);maxY=Math.max(maxY,v.y);
+ }
+ const val={radius,minY,maxY,vertices};
+ if(key!==null){boundsCache.set(key,val);if(boundsCache.size>BOUND_CAP)boundsCache.delete(boundsCache.keys().next().value);}
+ return val;
+}
 export function m7LocalBounds(parts){
  let radius=0,minY=Infinity,maxY=-Infinity,vertices=0;
  for(const p of parts){
   if(![p.x,p.y,p.z,p.sx,p.sy,p.sz].every(finite)||!(p.sx>0&&p.sy>0&&p.sz>0))return null;
   const q=p.q??new T.Quaternion().setFromEuler(new T.Euler(p.rx??0,p.ry??0,p.rz??0));
   if(!finite(q.lengthSq())||Math.abs(q.lengthSq()-1)>1e-6)return null;
-  for(const a of unitPositions(p.type)){
-   const v=V(a).multiply(V([p.sx,p.sy,p.sz])).applyQuaternion(q).add(V([p.x,p.y,p.z]));
-   if(!v.toArray().every(finite))return null;vertices++;
-   radius=Math.max(radius,Math.hypot(v.x,v.z));minY=Math.min(minY,v.y);maxY=Math.max(maxY,v.y);
-  }
+  const b=cachedPartBounds(p,q);if(!b)return null;
+  radius=Math.max(radius,b.radius);minY=Math.min(minY,b.minY);maxY=Math.max(maxY,b.maxY);vertices+=b.vertices;
  }
  return parts.length?{radius,minY,maxY,vertices}:null;
 }

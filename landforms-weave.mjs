@@ -2,6 +2,7 @@ import {visualRecipe} from './scene-intent.mjs';
 import * as THREE from './vendor/three.module.min.js';
 import {surfacePoint,SPHERE_RADIUS} from './worldrium.mjs';
 import {growthTerrainVisible} from './growth-markers.mjs';
+import {exhaustPreparation} from './m10-staged-preparation.mjs';
 export const LANDFORMS_WEAVE_VERSION='soundrium.landforms-weave.v1';
 export const LAND_CONTOUR_CAP=1800,LAND_OBSERVATION_CAP=72,LAND_CPU_FACE_CAP=4500;
 const OBS='soundrium.shape-motion-hpr.local.v1',KEYS=['forest','snow','crystal','shore'];
@@ -27,7 +28,8 @@ function ribbon(t,a,b,width,color,mode,offset,tag){
  }return [];
 }
 function edgeCut(a,b,h){if((a.y>=h)===(b.y>=h))return null;const q=C((h-a.y)/(b.y-a.y));return {x:a.x+(b.x-a.x)*q,z:a.z+(b.z-a.z)*q};}
-function terrainContours(terrain,style,mode){
+function* terrainContoursSteps(terrain,style,mode,{cooperative=false,budgetMs=4,now=()=>performance.now()}={}){
+ let slice=cooperative?now():0;
  const g=terrain?.userData?.supportedGroundMesh?.geometry,p=g?.attributes?.position,idx=g?.index?.array;
  if(!p||!idx)return {faces:[],segments:0,available:0};
  const vertices=Array.from({length:p.count},(_,i)=>({x:p.getX(i),y:p.getY(i),z:p.getZ(i)})),water=terrain.userData.waterLevel??-.08,candidates=[],seen=new Set();
@@ -35,6 +37,7 @@ function terrainContours(terrain,style,mode){
  // by wider upper layers. No new elevation/geographic inference.
  const levels=[.14,.32,.55,.85,1.20,1.65,2.20,2.90,3.75,4.65,5.65,6.85,8.2,9.7].map(x=>x+water);
  for(let j=0;j<idx.length;j+=3){
+  if(cooperative&&now()-slice>=budgetMs){yield {stage:'landforms-contours',label:'地面の等高線を準備しています '+j/3+' / '+idx.length/3,done:j/3,total:idx.length/3,cooperative:true};slice=now();}
   const v=[vertices[idx[j]],vertices[idx[j+1]],vertices[idx[j+2]]],min=Math.min(...v.map(a=>a.y)),max=Math.max(...v.map(a=>a.y));
   if(max<=water+.035)continue;
   for(let l=0;l<levels.length;l++){
@@ -57,9 +60,16 @@ function terrainContours(terrain,style,mode){
    candidates.push({a,b,kind:'crystal',rank:hash(key,19),width:.048+.08*m.crystal,color:colFor(m,'crystal',style,'#ffedb5'),type:'vein'});
   }
  }
+ if(cooperative){yield {stage:'landforms-contours',label:'地面の等高線の抽出が完了しました',done:idx.length/3,total:idx.length/3,cooperative:true};slice=now();}
+ // Same native stable sort, same comparator, ties preserve original scan order.
+ // Sorting itself is an indivisible boundary, not guaranteed below 4ms.
  candidates.sort((a,b)=>a.rank-b.rank);
- const faces=[];let segments=0;
- for(const q of candidates){if(segments>=LAND_CONTOUR_CAP)break;const f=ribbon(terrain,q.a,q.b,q.width,q.color,mode,.035,{kind:q.kind,type:q.type,sourceId:null});if(f.length){faces.push(...f);segments++;}}
+ if(cooperative){yield {stage:'landforms-sort',label:'等高線の順序を準備しています',done:candidates.length,total:candidates.length,cooperative:true};slice=now();}
+ const faces=[];let segments=0,scanned=0;
+ for(const q of candidates){if(segments>=LAND_CONTOUR_CAP)break;
+  if(cooperative&&now()-slice>=budgetMs){yield {stage:'landforms-ribbons',label:'地面の織り目を準備しています '+scanned+' / '+candidates.length,done:scanned,total:candidates.length,cooperative:true};slice=now();}
+  scanned++;const f=ribbon(terrain,q.a,q.b,q.width,q.color,mode,.035,{kind:q.kind,type:q.type,sourceId:null});if(f.length){faces.push(...f);segments++;}}
+ if(cooperative)yield {stage:'landforms-ribbons',label:'地面の織り目の準備が完了しました',done:scanned,total:candidates.length,cooperative:true};
  return {faces,segments,available:candidates.length};
 }
 function shapeOf(n){
@@ -126,8 +136,18 @@ function fanBand(r,band,st,terrain,style,mode){
  return faces;
 }
 export function buildLandformsPlan(world,terrain,style='garden',sphereMode='off'){
- const contours=typeof terrain?.userData?.materialAt==='function'?terrainContours(terrain,style,sphereMode):{faces:[],segments:0,available:0},recipes=[],seen=new Set();let eligible=0;
- for(const n of world?.nodes??[]){if(seen.has(n.id))continue;seen.add(n.id);const r=sourceRecipe(n,terrain);if(!r)continue;eligible++;if(recipes.length<LAND_OBSERVATION_CAP)recipes.push(r);}
+ return exhaustPreparation(buildLandformsPlanSteps(world,terrain,style,sphereMode,{cooperative:false}));
+}
+// Both paths share all arithmetic and ordering. Only a cooperative caller
+// requests observable safe boundaries; old synchronous callers exhaust it.
+export function* buildLandformsPlanSteps(world,terrain,style='garden',sphereMode='off',{cooperative=true,budgetMs=4,now=()=>performance.now()}={}){
+ if(cooperative&&(!Number.isFinite(budgetMs)||budgetMs<=0||budgetMs>4))throw RangeError('invalid landforms preparation budget');
+ const contours=typeof terrain?.userData?.materialAt==='function'?(yield* terrainContoursSteps(terrain,style,sphereMode,{cooperative,budgetMs,now})):{faces:[],segments:0,available:0},recipes=[],seen=new Set();let eligible=0,scanned=0,slice=cooperative?now():0;
+ const nodes=world?.nodes??[];
+ for(const n of nodes){
+  if(cooperative&&now()-slice>=budgetMs){yield {stage:'landforms-sources',label:'音の帯域の地表模様を準備しています '+scanned+' / '+nodes.length,done:scanned,total:nodes.length,cooperative:true};slice=now();}
+  scanned++;if(seen.has(n.id))continue;seen.add(n.id);const r=sourceRecipe(n,terrain);if(!r)continue;eligible++;if(recipes.length<LAND_OBSERVATION_CAP)recipes.push(r);}
+ if(cooperative)yield {stage:'landforms-sources',label:'音の帯域の地表模様の準備が完了しました',done:scanned,total:nodes.length,cooperative:true};
  return {version:LANDFORMS_WEAVE_VERSION,style,sphereMode,terrain,contourFaces:contours.faces,recipes,stats:{contourSegments:contours.segments,availableContours:contours.available,contourFaces:contours.faces.length,eligibleNodes:eligible,displayedNodes:recipes.length},meaning:'thin supported decorative surface weave; terrain vertices, observation coordinates, source audio and graph unchanged'};
 }
 export function landformsPhaseKey(plan,phase){
