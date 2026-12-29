@@ -12,7 +12,8 @@ export function mountRootCorpusPanel(host,session,{canMutate=()=>true,onCommitte
  const copy=make(doc,'button','原音をコピーして世界を再構築');copy.type='button';copy.hidden=true;
  const cancel=make(doc,'button','解析を中断');cancel.type='button';cancel.hidden=true;
  const status=make(doc,'p','新しい観測台帳はまだ開いていません。','note');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
- box.append(title,intro,choose,add,inspect,preview,copy,cancel,status);host.append(box);
+ const previous=make(doc,'details',null,'m12-previous-world');previous.append(make(doc,'summary','以前の世界を引き継ぐ'),inspect,preview,copy);
+ box.append(title,intro,choose,add,cancel,status,previous);host.append(box);
  let ownError=null,selectedFiles=[],planned=false;
  const alive=()=>box.isConnected;
  function draw(s){
