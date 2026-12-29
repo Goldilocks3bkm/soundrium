@@ -34,6 +34,12 @@ function arc(a,b,dir,surface){
  }
  out.push(b.position);return out;
 }
+function flatArc(a,b,surface){
+ const d=Math.hypot(...sub(a.position,b.position)),k=Math.max(4,Math.min(12,Math.ceil(d/6))),out=[a.position];
+ for(let i=1;i<k;i++){const t=i/k,x=a.position[0]*(1-t)+b.position[0]*t,z=a.position[2]*(1-t)+b.position[2]*t,y=a.position[1]*(1-t)+b.position[1]*t;
+  out.push([x,Math.max(y,surface?.([x,0,z])??y)+.22+.65*Math.sin(Math.PI*t),z]);}
+ out.push(b.position);return out;
+}
 function loop(a,dir,sign){const u=a.radial,e=axis(u),n=norm(cross(u,e)),out=[a.position];for(let i=1;i<12;i++){const t=i/12*2*Math.PI;
  // Two opposed loops touch at the exact common anchor.
  out.push(add(a.position,add(scale(e,sign*.85*(1-Math.cos(t))),add(scale(n,.70*Math.sin(t)),scale(u,dir*.65*(1-Math.cos(t))/2)))));
@@ -49,7 +55,7 @@ export function buildAcousticThreads(layer,anchors,{enabled=false,selected=null,
  for(const q of chosen.edges){const a=byId.get(q.a),b=byId.get(q.b),knot=near(a.position,b.position),active=q.a===selected||q.b===selected;
   const knotKey=knot?JSON.stringify(a.position):null,existing=knotKey?knotGroups.get(knotKey):null;
   if(existing){for(const id of [q.a,q.b])existing.ids.add(id);existing.edges++;records.push({...q,kind:'coincident-knot',endpoints:[a.position.slice(),b.position.slice()],paths:[],sharedKnot:knotKey});continue;}
-  const paths=knot?[loop(a,dir,1),loop(b,dir,-1)]:[arc(a,b,dir,surface)],cost=paths.reduce((n,p)=>n+(p.length-1)*4,0);if(triangles+cost>triangleBudget)continue;
+  const paths=knot?[loop(a,dir,1),loop(b,dir,-1)]:[mode==='garden'?flatArc(a,b,surface):arc(a,b,dir,surface)],cost=paths.reduce((n,p)=>n+(p.length-1)*4,0);if(triangles+cost>triangleBudget)continue;
   for(let i=0;i<paths.length;i++)strips(paths[i],knot?(i===0?GOLD:TEAL):active?GOLD:TEAL,active?.075:.045,(a,b,c,color)=>{emit(a,b,c,color,q);triangles++;});
   if(knot){knots++;knotGroups.set(knotKey,{ids:new Set([q.a,q.b]),edges:1,position:a.position.slice()});}records.push({...q,kind:knot?'coincident-knot':'thread',endpoints:[a.position.slice(),b.position.slice()],paths});
  }

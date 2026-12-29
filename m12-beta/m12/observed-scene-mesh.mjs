@@ -2,6 +2,7 @@
 // generated from fixed acoustic display coordinates and scene intent. Neither
 // physical terrain nor the legacy M7 mesh; exact acoustic graph never changes.
 import {createTerrainSupportIndex} from './terrain-support-index.mjs';
+import {createPlanarTerrainSupportIndex} from './planar-terrain-support-index.mjs';
 import {macroTerrainParameters,macroTerrainSample} from './macro-terrain-field.mjs';
 import {drawMacroForm} from './macro-globe-forms.mjs';
 import {boundedTerrainRise} from '../m6-terrain-composition.mjs';
@@ -42,35 +43,42 @@ export function meshSurfaceRadius(radial,segments,rings,positions){
  }
  return null;
 }
+// Linear height on the actual displayed planar triangle, not a fresh
+// acoustic measurement or a second terrain calculation.
+export function meshPlanarHeight(x,z,segments,rings,positions){
+ const u=C((x/EXTENT+1)*.5),v=C((z/EXTENT+1)*.5),i=Math.min(segments-1,Math.floor(u*segments)),j=Math.min(rings-1,Math.floor(v*rings)),fu=u*segments-i,fv=v*rings-j,a=j*(segments+1)+i,b=a+1,c=a+segments+1,d=c+1,h=k=>positions[3*k+1];
+ return fu>=fv?h(a)*(1-fu)+h(b)*(fu-fv)+h(d)*fv:h(a)*(1-fv)+h(c)*(fv-fu)+h(d)*fu;
+}
 function hsl({h,s,l}){const a=s*Math.min(l,1-l),k=n=>(n+h*12)%12,f=n=>l-a*Math.max(-1,Math.min(k(n)-3,9-k(n),1));return [f(0),f(8),f(4)];}
 function tint(form){return Object.keys(MAT).reduce((a,k)=>add(a,mul(MAT[k],form.contextual[k])),[0,0,0]);}
 export function buildObservedGlobe(layer,{segments=64,rings=32,mode='outside',detail='full',decorations=false,selected=null,decorationBudget=null,decorationFilter='all',threads=false,threadBudget=2600,terrainIndex=true}={}){
- if(layer?.scene?.version!==SCENE_VERSION||layer.scene.scaleSeconds!==layer.scaleSeconds||!Number.isInteger(segments)||segments<16||segments>128||!Number.isInteger(rings)||rings<8||rings>64||!['outside','inside'].includes(mode)||!['full','medium','low'].includes(detail))throw Error('invalid globe mesh parameters or scene intent');
- const dir=mode==='outside'?1:-1,forms=new Map(layer.scene.nodes.map(n=>[n.id,n.form])),owners=[];
+ if(layer?.scene?.version!==SCENE_VERSION||layer.scene.scaleSeconds!==layer.scaleSeconds||!Number.isInteger(segments)||segments<16||segments>128||!Number.isInteger(rings)||rings<8||rings>64||!['outside','inside','garden'].includes(mode)||!['full','medium','low'].includes(detail))throw Error('invalid globe mesh parameters or scene intent');
+ const garden=mode==='garden',dir=mode==='inside'?-1:1,forms=new Map(layer.scene.nodes.map(n=>[n.id,n.form])),owners=[];
  for(const n of [...layer.nodes].sort((a,b)=>cmp(a.id,b.id))){
   const f=forms.get(n.id);if(!f||!n.comparable||!n.position.every(F))continue;
   const frame=globeFrame(n.position[0],n.position[2]);
   const macro=layer.scaleSeconds===1?null:macroTerrainParameters(f,layer.scaleSeconds),base=tint(f),paint=macro?add(mul(base,.66),mul(hsl(f.color),.34)):base;
   owners.push({id:n.id,node:n,frame,form:f,color:paint,angular:.055+.12*f.radius,cosAngular:Math.cos(.055+.12*f.radius),macro});
  }
- const ground=owners.filter(o=>o.node.zone!=='sky'),supportIndex=createTerrainSupportIndex(ground,{enabled:terrainIndex});
+ const ground=owners.filter(o=>o.node.zone!=='sky'),supportIndex=garden?createPlanarTerrainSupportIndex(ground,{radius:R,enabled:terrainIndex}):createTerrainSupportIndex(ground,{enabled:terrainIndex});
  function field(radial){
   let max=0,total=0,wSum=0,col=[0,0,0];
-  for(const o of supportIndex.candidates(radial)){let w,term;if(o.macro){const q=macroTerrainSample(o.frame,o.macro,radial);if(!q)continue;({w,term}=q);}else{const cosine=C(dot(o.frame.radial,radial),-1,1);if(cosine<o.cosAngular)continue;const angle=Math.acos(cosine);if(angle>=o.angular)continue;w=(1-(angle/o.angular)**2)**2;term=w*o.form.rise*1.9;}max=Math.max(max,term);total+=term;wSum+=w;col=add(col,mul(o.color,w));}
+  const candidates=garden?supportIndex.candidates(radial[0],radial[2]):supportIndex.candidates(radial);
+  for(const o of candidates){let w,term;const sample=garden?normalize([radial[0]-o.node.position[0],R,radial[2]-o.node.position[2]]):radial,frame=garden?{radial:[0,1,0],east:[1,0,0],north:[0,0,1]}:o.frame;if(o.macro){const q=macroTerrainSample(frame,o.macro,sample);if(!q)continue;({w,term}=q);}else{const cosine=C(dot(frame.radial,sample),-1,1);if(cosine<o.cosAngular)continue;const angle=Math.acos(cosine);if(angle>=o.angular)continue;w=(1-(angle/o.angular)**2)**2;term=w*o.form.rise*1.9;}max=Math.max(max,term);total+=term;wSum+=w;col=add(col,mul(o.color,w));}
   const h=boundedTerrainRise(max,total),mix=C(wSum,0,1);
   let color=wSum>0?add(mul(BED,1-mix),mul(col,mix/wSum)):BED;
   if(layer.scaleSeconds!==1&&wSum>0){const snow=C(h/5)*.16; color=add(mul(color,1-snow),mul([.94,.95,.91],snow));}
   return {height:h,support:wSum,color};
  }
  const pos=[],colors=[],indices=[],heights=[],supports=[];
- for(let j=0;j<=rings;j++){const z=(j/rings*2-1)*EXTENT;for(let i=0;i<=segments;i++){const x=(i/segments*2-1)*EXTENT,v=globeFrame(x,z).radial,f=field(v);pos.push(...mul(v,R+dir*f.height));colors.push(...f.color);heights.push(f.height);supports.push(f.support);}}
- for(let j=0;j<rings;j++)for(let i=0;i<segments;i++){const a=j*(segments+1)+i,b=a+1,c=a+segments+1,d=c+1;indices.push(a,b,d,a,d,c);}
+ for(let j=0;j<=rings;j++){const z=(j/rings*2-1)*EXTENT;for(let i=0;i<=segments;i++){const x=(i/segments*2-1)*EXTENT,v=garden?[x,0,z]:globeFrame(x,z).radial,f=field(v);pos.push(...(garden?[x,f.height,z]:mul(v,R+dir*f.height)));colors.push(...f.color);heights.push(f.height);supports.push(f.support);}}
+ for(let j=0;j<rings;j++)for(let i=0;i<segments;i++){const a=j*(segments+1)+i,b=a+1,c=a+segments+1,d=c+1;if(garden)indices.push(a,d,b,a,c,d);else indices.push(a,b,d,a,d,c);}
  const tris=[],anchors=[],macroFamilies={},stereoById=new Map((layer.stereo?.rows??[]).filter(x=>x.state==='observed').map(x=>[x.ownerId,x.observation]));let stereoOwners=0;
  function triangle(a,b,c,color,id,role){tris.push({p:[a,b,c],color,id,...(role?{role}:{})});}
  for(const o of owners){
-  const f=o.form,{radial,east,north}=o.frame,g=field(radial),sky=o.node.zone==='sky',y=o.node.position[1];
+  const f=o.form,{radial,east,north}=garden?{radial:[0,1,0],east:[1,0,0],north:[0,0,1]}:o.frame,x=o.node.position[0],z=o.node.position[2],g=field(garden?[x,0,z]:radial),sky=o.node.zone==='sky',y=o.node.position[1];
   const rad=sky?R+dir*(4+C(y/12,-1,1)*2):R+dir*g.height;
-  const base=mul(radial,rad),local=(x,y,z)=>add(base,add(add(mul(east,x),mul(north,z)),mul(radial,dir*y))),rise=f.rise*2.4,width=f.radius*.9,lean=f.lean*.6,col=hsl(f.color),mat=o.color;
+  const base=garden?[x,sky?8+C(y/12,-1,1)*4:g.height,z]:mul(radial,rad),local=(x,y,z)=>add(base,add(add(mul(east,x),mul(north,z)),mul(radial,dir*y))),rise=f.rise*2.4,width=f.radius*.9,lean=f.lean*.6,col=hsl(f.color),mat=o.color;
   anchors.push({id:o.id,position:base,radial,zone:o.node.zone});
   // Independent silhouette from material-family; morphology modifies facets,
   // recurrence controls additive shelves. Missing traits add no ornament.
@@ -104,13 +112,14 @@ export function buildObservedGlobe(layer,{segments=64,rings=32,mode='outside',de
  let decorationTriangles=0;const decorationAnchors=[],decorationLods={};
  for(const {row:d,detail:ornamentDetail} of choice.shown){
   const o=byOwner.get(d.ownerId);if(!o||o.node.zone==='sky')continue;
-  const {radial,east,north}=o.frame,angle=stableAngle(o.id)+DECORATION_KINDS.indexOf(d.kind)*2*PI/5,distance=o.form.radius*.9*1.6+d.parameters.width/2+.22,offset=add(mul(east,Math.cos(angle)*distance),mul(north,Math.sin(angle)*distance));
-  const rr=normalize(add(mul(radial,R),offset)),heading=normalize(add(east,mul(rr,-dot(east,rr)))),across=normalize(cross(rr,heading)),surface=meshSurfaceRadius(rr,segments,rings,pos)??(R+dir*field(rr).height),base=mul(rr,surface+dir*.012);
+  const {radial,east,north}=garden?{radial:[0,1,0],east:[1,0,0],north:[0,0,1]}:o.frame,angle=stableAngle(o.id)+DECORATION_KINDS.indexOf(d.kind)*2*PI/5,distance=o.form.radius*.9*1.6+d.parameters.width/2+.22,offset=add(mul(east,Math.cos(angle)*distance),mul(north,Math.sin(angle)*distance));
+  const rr=garden?[0,1,0]:normalize(add(mul(radial,R),offset)),heading=garden?[1,0,0]:normalize(add(east,mul(rr,-dot(east,rr)))),across=garden?[0,0,1]:normalize(cross(rr,heading)),surface=garden?null:(meshSurfaceRadius(rr,segments,rings,pos)??(R+dir*field(rr).height));
+  const dx=garden?C(o.node.position[0]+offset[0],-EXTENT,EXTENT):0,dz=garden?C(o.node.position[2]+offset[2],-EXTENT,EXTENT):0,base=garden?[dx,meshPlanarHeight(dx,dz,segments,rings,pos)+.012,dz]:mul(rr,surface+dir*.012);
   const local=(x,y,z)=>add(base,add(add(mul(heading,x),mul(across,z)),mul(rr,dir*y)));
   const before=tris.length,drawDecoration=ornamentDetail==='marker'?drawAcousticMarker:drawers[d.kind];drawDecoration({kind:d.kind,parameters:d.parameters,detail:ornamentDetail,local,triangle:(a,b,c,color,part)=>tris.push({p:[a,b,c],color,id:o.id,role:'acoustic-decoration',motif:d.kind,part})});
   decorationTriangles+=tris.length-before;decorationLods[ornamentDetail]=(decorationLods[ornamentDetail]??0)+1;decorationAnchors.push({ownerId:o.id,motif:d.kind,detail:ornamentDetail,position:base,pickPosition:local(0,ornamentDetail==='marker'?.055:d.parameters.height*.55,0),radial:rr});
  }
  const decorationSummary={enabled:!!decorations,eligible:choice.eligible,eligibleAll:rows.filter(r=>r.status==='eligible').length,filter:decorationFilter,shown:decorationAnchors.length,markers:decorationLods.marker??0,triangles:decorationTriangles,budget,lods:decorationLods,shownIds:decorationAnchors.map(a=>a.ownerId),byKind:Object.fromEntries(DECORATION_KINDS.map(k=>[k,{enabled:decorationFilter==='all'||decorationFilter===k,eligible:rows.filter(r=>r.kind===k&&r.status==='eligible').length,shown:decorationAnchors.filter(a=>a.motif===k).length}]))};
- const threadSummary=buildAcousticThreads(layer,anchors,{enabled:threads,selected,mode,triangleBudget:threadBudget,surface:r=>meshSurfaceRadius(r,segments,rings,pos)??(R+dir*field(r).height),emit:(a,b,c,color,q)=>tris.push({p:[a,b,c],color,id:null,role:'acoustic-thread',edge:[q.a,q.b]})});
- return {version:MESH_VERSION,threadSummary,terrainDiagnostics:supportIndex.stats(),scaleSeconds:layer.scaleSeconds,mode,detail,radius:R,segments,rings,terrain:{positions:pos,colors,indices,heights,supports},objects:tris,anchors,decorationAnchors,decorationSummary,stereoOwners,macroFamilies,geometryMeaning:'editorial 3D scene, supported same-scale observations; neutral sphere elsewhere; no acoustic distance inferred'};
+ const threadSummary=buildAcousticThreads(layer,anchors,{enabled:threads,selected,mode,triangleBudget:threadBudget,surface:r=>garden?meshPlanarHeight(r[0],r[2],segments,rings,pos):(meshSurfaceRadius(r,segments,rings,pos)??(R+dir*field(r).height)),emit:(a,b,c,color,q)=>tris.push({p:[a,b,c],color,id:null,role:'acoustic-thread',edge:[q.a,q.b]})});
+ return {version:MESH_VERSION,threadSummary,terrainDiagnostics:supportIndex.stats(),scaleSeconds:layer.scaleSeconds,mode,detail,radius:garden?EXTENT:R,segments,rings,terrain:{positions:pos,colors,indices,heights,supports},objects:tris,anchors,decorationAnchors,decorationSummary,stereoOwners,macroFamilies,geometryMeaning:garden?'editorial planar garden projection, same-scale supports, no acoustic distance inferred':'editorial 3D scene, supported same-scale observations; neutral sphere elsewhere; no acoustic distance inferred'};
 }

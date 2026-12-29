@@ -2,6 +2,8 @@
 // analysis; every successful source registration is durable independent of
 // the current numeric world. No microphone or user-tab access.
 import {createSourceCorpus} from './source-corpus-store.mjs';
+import {readLegacyCopySnapshot,readLegacyCopyRevision} from './legacy-project-reader.mjs';
+import {planLegacySourceCopy,copyLegacySources} from './legacy-corpus-bridge.mjs';
 import {createStereoSidecarStore} from './stereo-sidecar-store.mjs';
 import {existingResolver,withLiveLease} from '../m11-live-v4/live-service.mjs';
 import {readRecordingHistory} from './recording-history.mjs';
@@ -27,6 +29,16 @@ export function createCorpusRuntime({factory,keyRange,locks,post,openResolver=()
    };
    let outcome=null,failed=[],adopted=null;
    if(m.kind==='load'){done('result',{...await status(),recordingHistory:await readRecordingHistory(factory,keyRange)});}
+   else if(m.kind==='legacy-plan'){
+    const legacy=await readLegacyCopySnapshot(factory);done('legacy-plan',{plan:legacy?planLegacySourceCopy(legacy,await api.catalog()):null});
+   }else if(m.kind==='legacy-copy'){
+    demand(m.confirmed===true&&Number.isSafeInteger(m.expectedRevision),'従来の原音を追加する明示的な確認が必要です。');
+    let copied;await withLiveLease(locks,async()=>{
+     const legacy=await readLegacyCopySnapshot(factory);demand(legacy,'従来の保存済み世界がありません。');
+     copied=await copyLegacySources({snapshot:legacy,confirmed:true,expectedRevision:m.expectedRevision,readLegacyRevision:()=>readLegacyCopyRevision(factory),corpus:api,signal,onProgress:p=>progress('legacy-source',{detail:p})});
+     if((await api.catalog()).sources.length)outcome=await build();
+    });done('result',{...await status(),legacyCopy:copied,outcome:outcome?.state??'empty',plan:outcome?.plan??null,failed});
+   }
    else if(m.kind==='import'){
     demand(Array.isArray(m.files)&&m.files.length>0&&m.files.every(f=>f instanceof Blob),'WAVを選んでください。');
     await withLiveLease(locks,async()=>{for(let i=0;i<m.files.length;i++){const f=m.files[i];checkAbort(signal);progress('archive',{index:i+1,total:m.files.length});try{await api.registerRaw(f,{label:f.name??('WAV '+(i+1)),signal});}catch(e){if(signal.aborted)throw e;failed.push({label:f.name??('WAV '+(i+1)),reason:e.message});}}
@@ -45,6 +57,11 @@ export function createCorpusRuntime({factory,keyRange,locks,post,openResolver=()
     done('result',{...await status(),outcome:outcome?.state,plan:outcome?.plan??null,adopted,recordingHistory:await readRecordingHistory(factory,keyRange)});
    }else if(m.kind==='rebuild'){
     await withLiveLease(locks,async()=>{outcome=await build();});done('result',{...await status(),outcome:outcome?.state,plan:outcome?.plan??null});
+   }else if(m.kind==='synth-input'){progress('synth-input');const {prepareSynthesisInput}=await import('./synthesis-input.mjs');done('synth-input',{input:await prepareSynthesisInput(api,{revisionHash:m.revisionHash,scaleSeconds:m.scaleSeconds,signal,onProgress:detail=>progress('synth-input',{detail})})});
+   }else if(m.kind==='score-load'){done('score',{score:await api.readOriginalScore()});
+   }else if(m.kind==='score-add'){let score;await withLiveLease(locks,async()=>{score=await api.appendOriginalCue({...m.selection,signal});});done('score',{score});
+   }else if(m.kind==='score-edit'){let score;await withLiveLease(locks,async()=>{score=await api.reorderOriginalScore(m.selection);});done('score',{score});
+   }else if(m.kind==='score-original'){done('score-original',await api.originalScoreCue({...m.selection,signal}));
    }else if(m.kind==='stereo-analyze'||m.kind==='stereo-overlay'){
     stereo=createStereoSidecarStore({factory});
     if(m.kind==='stereo-analyze')await withLiveLease(locks,async()=>{const cat=await api.catalog(),sources=cat.sources.filter(s=>s.state==='observed'&&s.header.frameCount>=s.header.sampleRate);for(let i=0;i<sources.length;i++){checkAbort(signal);progress('stereo',{index:i+1,total:sources.length});await stereo.derive(api,sources[i].sourceHash,{signal,onProgress:p=>progress('stereo',{detail:p,index:i+1,total:sources.length})});}});

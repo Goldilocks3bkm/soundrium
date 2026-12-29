@@ -10,7 +10,7 @@ import {validateFloatSpan,checkAbort} from '../long-source-io.mjs';
 import {reconstructObservedWorld} from './adaptive-observed-world.mjs';
 import {makeWorldRevisionPacket,encodeWorldRevisionPacket,decodeWorldRevisionBytes} from './world-revision-contract.mjs';
 export const DB_NAME='soundrium-m12-corpus-research-v1',VERSION='soundrium.m12.corpus.v1';
-const stores=['sources','raw','pages','occurrences','meta','revisions'],HEAD='head',COUNTER='catalog-revision';
+const stores=['sources','raw','pages','occurrences','meta','revisions'],HEAD='head',COUNTER='catalog-revision',SCORE_KEY='m12-score-v1';
 const need=(x,m)=>{if(!x)throw Error(m)},same=(a,b)=>JSON.stringify(a)===JSON.stringify(b),hex=/^[a-f0-9]{64}$/,clone=structuredClone;
 // A valid short WAV must be preserved even when D has no complete second.
  // The earlier long-D parser remains unchanged. No zero-padding or invented D.
@@ -130,6 +130,51 @@ export function createSourceCorpus({factory=globalThis.indexedDB,name=DB_NAME,re
   need((await get('meta',HEAD))?.value===revisionHash&&same(source,await get('sources',support.sourceHash)),'source/world changed during original recovery');
   return {revisionHash,id,sourceHash:support.sourceHash,startFrame:support.startFrame,endFrame:support.endFrame,scaleSeconds:support.scaleSeconds,blob};
  }
+ // An original-audio score is a user-selected arrangement of exact,
+ // historically verified source spans. Changing the world, scale or display
+ // must not change what a saved cue plays. No new audio is synthesized.
+ const emptyScore=()=>({version:'soundrium.m12.original-score.v1',revision:0,cues:[]});
+ function validScore(v){
+  need(v?.version==='soundrium.m12.original-score.v1'&&Number.isSafeInteger(v.revision)&&v.revision>=0&&Array.isArray(v.cues)&&v.cues.length<=2000,'原音の譜面が不完全です。');
+  need(v.cues.every(c=>c&&typeof c.key==='string'&&c.key.length>0&&hex.test(c.worldRevision)&&typeof c.id==='string'&&hex.test(c.sourceHash)&&hex.test(c.evidenceRoot)&&Number.isSafeInteger(c.startFrame)&&Number.isSafeInteger(c.endFrame)&&c.endFrame>c.startFrame&&c.startFrame>=0&&Number.isSafeInteger(c.rate)&&c.rate>0)&&new Set(v.cues.map(c=>c.key)).size===v.cues.length,'譜面の原音区間が不完全です。');return v;
+ }
+ async function readOriginalScore(){const row=await get('meta',SCORE_KEY);return clone(row?validScore(row.value):emptyScore());}
+ async function cueProof(revisionHash,id,{signal,current=false}={}){
+  need(hex.test(revisionHash)&&typeof id==='string','確認済みの世界と観測点が必要です。');checkAbort(signal);
+  if(current)need((await get('meta',HEAD))?.value===revisionHash,'世界版が変わりました。');
+  const row=await get('revisions',revisionHash);need(row?.key===revisionHash&&row.body instanceof Blob,'譜面の元の世界版が見つかりません。');
+  const packet=await decodeWorldRevisionBytes(new Uint8Array(await row.body.arrayBuffer()),revisionHash),support=packet.support.find(x=>x.id===id);
+  need(support?.state==='observed','確認済み原音区間がありません。');
+  const ev=packet.sourceEvidence.find(x=>x.sourceHash===support.sourceHash),source=await get('sources',support.sourceHash);
+  need(source?.state==='observed'&&source.evidenceRoot===ev?.evidenceRoot&&source.header.sampleRate===support.rate,'元の音の根拠が変わりました。');checkAbort(signal);
+  return {source,support,proof:{worldRevision:revisionHash,id,sourceHash:support.sourceHash,evidenceRoot:source.evidenceRoot,startFrame:support.startFrame,endFrame:support.endFrame,rate:support.rate}};
+ }
+ async function writeScore(expected,next,{expectedWorld=null}={}){
+  validScore(next);return tx(['meta'],'readwrite',({s,req,out})=>req(s('meta').get(SCORE_KEY),row=>{
+   const prior=row?validScore(row.value):emptyScore();need(prior.revision===expected,'譜面が変更されました。開き直してください。');
+   const commit=()=>{s('meta').put({key:SCORE_KEY,value:clone(next)});out(clone(next));};
+   if(expectedWorld!==null)req(s('meta').get(HEAD),head=>{need(head?.value===expectedWorld,'世界版が変わりました。');commit();});else commit();
+  }));
+ }
+ async function appendOriginalCue({expectedRevision,worldRevision,id,signal}={}){
+  const before=await readOriginalScore();need(before.revision===expectedRevision,'譜面が変更されました。');
+  const {proof}=await cueProof(worldRevision,id,{signal,current:true});checkAbort(signal);
+  return writeScore(expectedRevision,{...before,revision:expectedRevision+1,cues:[...before.cues,{key:crypto.randomUUID(),...proof}]},{expectedWorld:worldRevision});
+ }
+ async function reorderOriginalScore({expectedRevision,keys}={}){
+  const before=await readOriginalScore();need(before.revision===expectedRevision&&Array.isArray(keys)&&new Set(keys).size===keys.length,'譜面が変更されました。');
+  const byKey=new Map(before.cues.map(c=>[c.key,c]));need(keys.every(k=>byKey.has(k)),'譜面の項目が一致しません。');
+  return writeScore(expectedRevision,{...before,revision:expectedRevision+1,cues:keys.map(k=>byKey.get(k))});
+ }
+ async function originalScoreCue({expectedRevision,key,signal}={}){
+  const before=await readOriginalScore();need(before.revision===expectedRevision,'譜面が変更されました。');
+  const cue=before.cues.find(c=>c.key===key);need(cue,'譜面の音が見つかりません。');
+  const {source,support,proof}=await cueProof(cue.worldRevision,cue.id,{signal});const {key:_,...stored}=cue;
+  need(same(stored,proof),'譜面の区間が元の観測と一致しません。');
+  const raw=await rawFor(source,{signal}),blob=await exactObservedSpanWav(raw,source.header,support,{signal});await assertSourceCurrent(raw);checkAbort(signal);
+  need(same(before,await readOriginalScore())&&same(source,await get('sources',cue.sourceHash)),'譜面または原音が変わりました。');
+  return {scoreRevision:expectedRevision,key,cue,blob};
+ }
  // Explicit, verified known fractional tail. Not a selectable D owner.
  async function selectedFringeOriginal({revisionHash,sourceHash,signal}){
   const packet=await readCurrentWorld();need(packet?.revisionHash===revisionHash,'世界版が変わりました。');
@@ -142,6 +187,13 @@ export function createSourceCorpus({factory=globalThis.indexedDB,name=DB_NAME,re
   const raw=await rawFor(source,{signal}),whole=start===0&&raw instanceof Blob,blob=whole?raw:await exactKnownSpanWav(raw,source.header,{startFrame:start,endFrame:end,rate},{signal});
   await assertSourceCurrent(raw);checkAbort(signal);need((await get('meta',HEAD))?.value===revisionHash&&same(source,await get('sources',sourceHash)),'原音または世界版が変わりました。');
   return {revisionHash,sourceHash,startFrame:start,endFrame:end,rate,whole,blob};
+ }
+ // Integrity-only duplicate check for explicit legacy-world migration.
+ // A source need not have completed observation yet. Do not return raw bytes.
+ async function verifyPreservedOriginal(hash,{signal}={}){
+  const s=await get('sources',hash);need(s?.version===VERSION,'unknown preserved source');
+  await rawFor(s,{signal});need(same(s,await get('sources',hash)),'preserved source changed during verification');
+  return sourceReceipt(s);
  }
  // Internal supplemental-observer route. No UI worker exposes the raw reader.
  async function verifiedOriginalForSupplement(hash,{signal}={}){
@@ -167,5 +219,5 @@ export function createSourceCorpus({factory=globalThis.indexedDB,name=DB_NAME,re
   return {recordedAt:meta.startedAt,authority:'verified-journal-startedAt-ms',status:'verified-capture',originRoot:ref.originRoot,sealRoot:ref.sealRoot,referenceDigest:binding.referenceDigest,nativeFrames:ref.nativeFrames,unknownTail:ref.unknownTail===true};
  }
  async function close(){const d=await connection;d?.close();connection=null;}
- return {registerRaw,observeSource,verifiedRows,verifiedPages,catalog,reconstruct,readCurrentWorld,exportCurrentWorld,selectedOriginal,selectedFringeOriginal,verifiedOriginalForSupplement,verifiedCaptureChronology,close};
+ return {registerRaw,observeSource,verifiedRows,verifiedPages,catalog,reconstruct,readCurrentWorld,exportCurrentWorld,selectedOriginal,selectedFringeOriginal,verifiedOriginalForSupplement,verifyPreservedOriginal,verifiedCaptureChronology,readOriginalScore,appendOriginalCue,reorderOriginalScore,originalScoreCue,close};
 }

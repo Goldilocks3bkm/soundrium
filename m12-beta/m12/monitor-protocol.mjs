@@ -39,13 +39,13 @@ export function createMonitorReceiver({now=()=>Date.now()}={}){
  }
  return {ingest,read:()=>({snapshot:last,state:!last?'waiting':closed?'closed':now()-arrived>MONITOR_STALE_MS?'stale':'connected',history:history.slice()})};
 }
-export function createMonitorPublisher(read,{env=globalThis}={}){
+export function createMonitorPublisher(read,{env=globalThis,instrumentURL=null}={}){
  let bc=null,timer=null,seq=0,token=null;const publisher=env.crypto.randomUUID(),prefix='soundrium-m12-instrument:';
  function send(){if(bc)try{bc.postMessage(makeMonitorMessage(publisher,++seq,read()));}catch{}}
  function open(){
   if(typeof env.BroadcastChannel!=='function')return {ok:false,reason:'このブラウザは別ウィンドウの観測共有に対応していません。'};
   if(!token){try{token=env.sessionStorage.getItem('soundrium-m12-instrument-token');}catch{}if(!/^[a-zA-Z0-9_-]{1,80}$/.test(token??'')){token=env.crypto.randomUUID();try{env.sessionStorage.setItem('soundrium-m12-instrument-token',token);}catch{}}}
-  const url=new URL('./m12-instrument.html',env.location.href);url.hash=token;
+  const url=new URL(instrumentURL??'./m12-instrument.html',env.location.href);url.hash=token;
   const win=env.open(url.href,'soundrium-instrument-'+token,'popup,width=1160,height=720,resizable=yes,scrollbars=yes');
   if(!win)return {ok:false,reason:'ポップアップが許可されていません。録音画面を隠さず別ウィンドウを許可してください。'};
   if(!bc){bc=new env.BroadcastChannel(prefix+token);bc.onmessage=({data:m})=>{if(m?.version===MONITOR_VERSION&&m.kind==='hello')send();};timer=env.setInterval(send,1000);}

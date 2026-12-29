@@ -12,7 +12,7 @@ export function mountLegacyInstances(mesh,transport,revisionHash){
    const {east,radial,north}=globeFrame(r.x,r.z),inside=mesh.mode==='inside';
    // Positive determinant required by instancing. Exterior uses the opposite
    // local north basis; decoration direction does not imply source direction.
-   const basis=new THREE.Matrix4().makeBasis(vec(east),vec(radial).multiplyScalar(inside?-1:1),vec(north).multiplyScalar(inside?1:-1));
+   const basis=mesh.mode==='garden'?new THREE.Matrix4():new THREE.Matrix4().makeBasis(vec(east),vec(radial).multiplyScalar(inside?-1:1),vec(north).multiplyScalar(inside?1:-1));
    const m=new THREE.Matrix4().makeTranslation(...a.position).multiply(basis).multiply(new THREE.Matrix4().makeScale(.82,.82,.82)).multiply(new THREE.Matrix4().makeTranslation(-r.x,-r.y,-r.z));
    if(!(m.determinant()>0))throw Error('invalid local sphere frame');matrices.set(r.id,m);
   }
