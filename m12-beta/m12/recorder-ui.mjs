@@ -1,3 +1,4 @@
+import {syncRootRecordingStrip} from './root-recording-strip.mjs';
 import {recordingLabel} from './recording-history.mjs';
 import {createMonitorPublisher} from './monitor-protocol.mjs';
 import {createPresentationController} from './presentation-policy.mjs';
@@ -13,7 +14,7 @@ import {createCaptureGateway,planLongCapture} from '../m11-live-v4/live-service.
 // a navigation or iframe. Standalone page remains the isolated QA entry.
 export function mountRecorderUI({root=document,viewCanvas=null,captureFence=null,initialViewMode='scene',onPresentation=()=>{},onCaptureState=()=>{},onCommitted=()=>{}}={}){
  const $=id=>id==='liveWorldCanvas'&&viewCanvas?viewCanvas:root.getElementById(id),simple=!!root.getElementById('simpleRecorder'),worker=new Worker(new URL('./recorder-worker.mjs',import.meta.url),{type:'module'});
- let externalFenceHeld=false,fenceTimer=null,lastPresentedKey=null;
+ let externalFenceHeld=false,fenceTimer=null,lastPresentedKey=null,primaryIssue='',worldIssue='';
  const fenceReady=()=>!captureFence||externalFenceHeld&&captureFence.ready();
  const safeCallback=(fn,arg)=>{try{fn(arg)}catch{}};
  function releaseFence(){if(!externalFenceHeld)return;externalFenceHeld=false;clearTimeout(fenceTimer);fenceTimer=null;try{captureFence.release();}catch{}}
@@ -30,9 +31,10 @@ const presentation=createPresentationController({stage:(p,cb)=>globe.stagePacket
 function presentWorld(){const p=previewPacket??livePacket,scope=previewPacket?JSON.stringify([previewPacket.prefix.sessionId,previewPacket.prefix.epoch]):confirmedThrough!==null?monitorCaptureKey:null,seconds=previewPacket?previewPacket.prefix.analyzedFrames/previewPacket.prefix.rate:confirmedThrough;presentation.offer({packet:p,scope,seconds});}
 let requestId=0,pending=null,uiBusy=false,snapshot=null,worldReady=false,epochs=[],selectedSource=null,exportStatus=null,lastCapture=null,compactStatus=null,lastPacketRoot=null,downloadURL=null,refreshEpoch=null,refreshTimer=null;
 const val=()=>({seconds:parseCaptureDuration($('minutes').value,$('seconds').value),sampleRate:Number($('rate').value),channels:Number($('channels').value),displayLimit,compactObservation:$('compactObservation').checked,previewPacket:$('previewPacket').checked});
-const msg=s=>$('message').textContent=s;
+const msg=s=>{$('message').textContent=s;syncStrip();};
 const fmt=n=>Number.isFinite(n)?(n>=1e9?(n/1e9).toFixed(2)+' GB':(n/1e6).toFixed(1)+' MB'):'未確認';
 const sec=n=>Number.isFinite(n)?n.toFixed(1)+'秒':'未確認';
+function syncStrip(){if(!simple||!$('primaryRecord'))return;const v=presentation.snapshot(),cap=lastCapture?.capture;syncRootRecordingStrip(root,{phase:gateway.phase,locked:uiBusy||!!pending||!!worldJob||!!autoCandidate||!!refreshEpoch,active:captureActive(),received:cap?.receivedSeconds,seconds:gateway.plan?.seconds,visibleSeconds:v.visible?.scope===monitorCaptureKey?v.visible.seconds:null,pressure:v.pressure,previewDisabled:previewDisabled||!$('liveGrowth').checked,worldJob:worldJob?.kind,finalizing:!!autoCandidate||!!refreshEpoch,issue:primaryIssue||worldIssue});}
 function worldInfo(){const q=globe.stats(),v=presentation.snapshot(),p=v.visible?.packet,preview=p?.provisional===true,currentScope=v.visible?.scope===monitorCaptureKey;
  $('liveAuto').textContent=q.auto?'自動巡回を停止':['inside','garden-walk'].includes(q.mode)?'お散歩（自動）':q.mode==='garden'?'庭では手動で見渡す':'自動で巡る';$('liveAuto').disabled=!q.auto&&(q.meshState!=='ready'||q.mode==='garden');$('liveViewMode').value=q.mode;$('liveRenderer').value=q.rendererChoice;
  $('liveWorldInfo').textContent=preview?`暫定世界（表示中）：録音の照合済み ${(p.prefix.analyzedFrames/p.prefix.rate).toFixed(0)}秒＋以前の全観測。 ${q.scale}秒尺度・${q.owners}地点。 ${!currentScope?'以前の録音の景色。':p===previewPacket&&previewHeld==='pending'?'最終確定は保留中。':p===previewPacket&&previewHeld==='finalizing'?'停止後の最終照合中。最後の暫定景色を表示しています。':'原音確定前の再構築です。'}`:p?`確定世界：${q.scale}秒尺度、${q.owners}地点・関係 ${q.nearEdges}。 ${q.meshState==='ready'?'3D造形試作（'+(q.renderer==='webgl2'?'GPU':'CPU')+'）':q.meshState==='building'?'造形準備中':'観測地図'}。`:'まだ表示済みの世界はありません。';
@@ -41,7 +43,7 @@ function worldInfo(){const q=globe.stats(),v=presentation.snapshot(),p=v.visible
  if(!q.selected)$('worldPoint').textContent='';const waiting=v.latest?.key!==v.visible?.key,latest=v.latest?.packet,latestSeconds=v.latest?.scope===monitorCaptureKey?v.latest?.seconds:null;
  $('presentationInfo').textContent=(v.held?'VA表示を保留中。録音・解析・確定は続きます。':v.pressure?'録音優先。景色の切替を保留しています。':v.error?'新しい景色の準備を保留。以前の景色を保持します。':v.pending?'新しい景色を準備中。切替まで直前の景色を保持します。':'景色は自動追随。')+(waiting&&latest?' 最新解析 '+(Number.isFinite(latestSeconds)?latestSeconds.toFixed(1)+'秒':'確定世界')+'／切替待ち。':'')+(v.error?' '+v.error:'');
  $('presentationRetry').disabled=v.held||v.pressure||!v.error;$('liveWorldCanvas').dataset.presentedKey=v.visible?.key??'none';$('liveWorldCanvas').dataset.presentationHeld=String(v.held);
- const nextPresentedKey=v.visible?JSON.stringify([v.visible.key,q.scale,q.mode,q.owners,q.meshState,q.selected,q.style,q.auto]):null;if(lastPresentedKey!==nextPresentedKey){lastPresentedKey=nextPresentedKey;safeCallback(onPresentation,{visible:v.visible,latest:v.latest,stats:q});}
+ const nextPresentedKey=v.visible?JSON.stringify([v.visible.key,q.scale,q.mode,q.owners,q.meshState,q.selected,q.style,q.auto]):null;if(lastPresentedKey!==nextPresentedKey){lastPresentedKey=nextPresentedKey;safeCallback(onPresentation,{visible:v.visible,latest:v.latest,stats:q});}syncStrip();
 }
 function clearPreview({keep=false}={}){
  if(previewJob&&!previewJob.cancelling){previewJob.cancelling=true;previewWorker.postMessage({kind:'cancel',id:previewJob.id});}
@@ -66,18 +68,19 @@ previewWorker.onmessage=({data:m})=>{
  if(!mayDisplayPreview({job,scope:previewScope,phase:gateway.phase,enabled:$('liveGrowth').checked}))return;
  if(m.kind==='result'&&m.result.state==='preview'){
   previewPacket=m.result.packet;monitorObservation=previewPacket.telemetry??null;previewHeld=null;presentWorld();worldInfo();$('liveWorldStatus').textContent='暫定観測ができました（保存済みの音のみ）。景色の切替は表示状態に従います。';
- }else {if(m.result?.state==='queued'||m.result?.state==='waiting-prior-observations'||m.message?.includes('preview compact memory budget'))previewDisabled=true;$('liveWorldStatus').textContent=m.kind==='error'?m.message:'暫定世界は処理予算または観測待ちのため保留。録音は継続します。';}
+ }else {if(m.result?.state==='queued'||m.result?.state==='waiting-prior-observations'||m.message?.includes('preview compact memory budget'))previewDisabled=true;$('liveWorldStatus').textContent=m.kind==='error'?m.message:'暫定世界は処理予算または観測待ちのため保留。録音は継続します。';syncStrip();}
 };
-previewWorker.onerror=()=>{previewJob=null;previewDisabled=true;clearPreview({keep:true});if(previewPacket){previewHeld='pending';worldInfo();}$('liveWorldStatus').textContent='暫定世界の解析を保留しました。録音原音の保全は続きます。';};
+previewWorker.onerror=()=>{previewJob=null;previewDisabled=true;clearPreview({keep:true});if(previewPacket){previewHeld='pending';worldInfo();}$('liveWorldStatus').textContent='暫定世界の解析を保留しました。録音原音の保全は続きます。';syncStrip();};
 function worldBudget(){const device=Number(navigator.deviceMemory)||4,rows=Math.round(Math.max(250,Math.min(1800,device*180))*.4);return {rows,pairs:Math.floor(rows*(rows-1)/2),bytes:Math.round(Math.min(32,Math.max(4,device*2))*1024*1024*.4)};}
 function worldRequest(kind,recording=null){
  if(worldJob||kind!=='load'&&captureActive())return false;
- worldJob={id:++worldSeq,kind,recording,externalGeneration};$('liveWorldStatus').textContent=kind==='load'?'確定世界を読み込み中…':'保存済みの音から世界を育てています…';corpusWorker.postMessage({id:worldJob.id,kind,recording,budgets:worldBudget()});render();return true;
+ worldIssue='';worldJob={id:++worldSeq,kind,recording,externalGeneration};$('liveWorldStatus').textContent=kind==='load'?'確定世界を読み込み中…':'保存済みの音から世界を育てています…';corpusWorker.postMessage({id:worldJob.id,kind,recording,budgets:worldBudget()});render();return true;
 }
 function maybeAutoGrow(){
- if(!autoCandidate||worldJob||captureActive()||pending||uiBusy)return;
+ if(!autoCandidate||refreshEpoch||worldJob||captureActive()||pending||uiBusy)return;
  const e=epochs.find(e=>e.sessionId===autoCandidate.sessionId&&e.epoch===autoCandidate.epoch&&e.state==='complete');
  if(e&&worldRequest('recording',e))autoCandidate=null;
+ else if(!e){autoCandidate=null;worldIssue='原音は保全済み。録音履歴から照合してください。';render();}
 }
 corpusWorker.onmessage=({data:m})=>{if(m.id!==worldJob?.id)return;
  if(m.kind==='progress'){$('liveWorldStatus').textContent=({archive:'原音保全中','archive-recording':'保存済みの録音を照合中','observe-source':'音響観測を準備中',observation:'音を解析中','world-reconstruction':'全録音の関係から世界を再構築中'})[m.stage]??'世界の準備中…';return;}
@@ -91,8 +94,8 @@ corpusWorker.onmessage=({data:m})=>{if(m.id!==worldJob?.id)return;
  else if(previewPacket){previewHeld='pending';worldInfo();}
  if(m.kind==='result'&&m.packet)safeCallback(onCommitted,{packet:m.packet,catalog:m.catalog,outcome:m.outcome});
  $('liveWorldStatus').textContent=m.kind==='error'?m.message:({queued:'原音は保全済み。全体の解析は処理予算のため保留しています。','numeric-reconstructed':'全録音から新しい世界ができました。','numeric-partial':'確認された音から世界ができました。未観測部分は保持します。',unchanged:'世界は最新です。'})[m.outcome]??'確定世界を読み込みました。';
- worldJob=null;render();maybeAutoGrow();};
-corpusWorker.onerror=()=>{worldJob=null;if(previewPacket){previewHeld='pending';worldInfo();}$('liveWorldStatus').textContent='世界の処理が止まりました。原音は録音履歴に保持されています。';render();};
+ worldIssue=m.kind==='error'||m.outcome==='queued'?'世界の更新を保留しました。詳細から確認できます。':'';worldJob=null;render();maybeAutoGrow();};
+corpusWorker.onerror=()=>{worldIssue='世界の更新を保留しました。原音は録音履歴に残ります。';worldJob=null;if(previewPacket){previewHeld='pending';worldInfo();}$('liveWorldStatus').textContent='世界の処理が止まりました。原音は録音履歴に保持されています。';render();};
 
 function rpc(cmd,args={}){
  if(pending)return Promise.reject(Error('処理中です。'));return new Promise((resolve,reject)=>{const id=++requestId;pending={id,resolve,reject};worker.postMessage({id,cmd,args,trialMobile:deviceMobile});});
@@ -127,7 +130,7 @@ function render(){
  $('span').disabled=!canOps||!worldReady||!$('source').value||snapshot?.pending?.phase==='published';
  $('epochInfo').textContent=e?recordingLabel(e)+'（'+sec(e.seconds)+'）':'録音未選択';$('openPrevious').disabled=!canOps||!e;$('reloadHistory').hidden=phase!=='recovery-needed';$('savePrevious').disabled=!canOps||!e||typeof window.showDirectoryPicker!=='function';$('growSelected').disabled=!canOps||!e||!Number.isFinite(e.seconds)||e.seconds<=0;$('cancelWorld').disabled=!worldJob||worldJob.kind==='load';
  $('nextPart').disabled=locked||!exportStatus||exportStatus.state==='complete';$('manifest').disabled=locked||exportStatus?.state!=='complete';$('cancelExport').disabled=locked||!exportStatus;
- $('cancelTask').disabled=!pending||!uiBusy||active||!!exportStatus;
+ $('cancelTask').disabled=!pending||!uiBusy||active||!!exportStatus;syncStrip();
 }
 function renderCompact(){
  const s=compactStatus;if(!s)return;
@@ -159,12 +162,13 @@ const args=()=>{const e=epochChoice();if(!e)throw Error('録音を選んでく�
 async function prepareCapture(){
  if(captureFence){const a=captureFence.acquire();if(!a)throw Error('以前の世界の再生・処理の停止を確認できません。');externalFenceHeld=true;fenceTimer=setTimeout(()=>{fenceTimer=null;render();},Math.max(0,a.settleMs??0)+10);}
  try{clearPreview();autoForCapture=$('autoGrow').checked;previewDisabled=false;await gateway.prepare(val());
+  if(captureFence&&!fenceReady()&&navigator.userActivation?.isActive===true){const until=performance.now()+1200;while(!fenceReady()&&!document.hidden&&navigator.userActivation?.isActive===true&&performance.now()<until)await new Promise(r=>setTimeout(r,30));}
   if(navigator.userActivation?.isActive===true&&fenceReady()){if(captureFence)captureFence.markStarted?.();await gateway.start();}
   else msg('準備できました。「マイクを開始」を押してください。');
  }catch(e){if(!gateway.leaseHeld)releaseFence();throw e;}
 }
-$('prepare').onclick=()=>run(prepareCapture);
-$('start').onclick=()=>{try{if(!fenceReady())throw Error('再生出力が停止するまでお待ちください。');if(captureFence)captureFence.markStarted?.();const p=gateway.start();Promise.resolve(p).catch(e=>msg(e.message));}catch(e){msg(e.message)}};
+$('prepare').onclick=()=>{primaryIssue='';worldIssue='';return run(async()=>{try{await prepareCapture();}catch(e){primaryIssue=String(e.message??e);throw e;}});};
+$('start').onclick=()=>{try{if(!fenceReady())throw Error('再生出力が停止するまでお待ちください。');if(captureFence)captureFence.markStarted?.();const p=gateway.start();Promise.resolve(p).catch(e=>{primaryIssue=String(e.message??e);msg(primaryIssue);});}catch(e){primaryIssue=String(e.message??e);msg(primaryIssue);}};
 $('stop').onclick=()=>{try{gateway.stop();}catch(e){msg(e.message)}};
 $('unprepare').onclick=()=>run(async()=>{await gateway.cancelPrepare();msg('録音準備を解除しました。')});
 $('refresh').onclick=()=>run(async()=>{await refresh();msg('録音履歴を読み込みました。')});$('reloadHistory').onclick=()=>location.reload();

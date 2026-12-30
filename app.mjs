@@ -2366,7 +2366,7 @@ function ensureRootRecorder(){
   try{if(localStorage.getItem('soundrium-m12-detail')==='light')rootDetail.setPreferred(false);}catch{}
   rootRecorderHost=document.createElement('div');rootRecorderHost.id='m12RootRecorder';rootRecorderHost.hidden=true;rootRecorderHost.setAttribute('aria-label','サウンドリウム本体の長時間録音');$('app').append(rootRecorderHost);
   let initialViewMode='garden';try{const saved=localStorage.getItem('soundrium-m12-display-mode');if(localStorage.getItem('soundrium-main-view-v1')==='m12'&&['garden','garden-walk','scene','map','inside'].includes(saved))initialViewMode=saved;}catch{}
-  rootRecorder=createEmbeddedRecorder({host:rootRecorderHost,viewCanvas:rootSceneHost.canvas,initialViewMode,captureFence:{
+  rootRecorder=createEmbeddedRecorder({host:rootRecorderHost,viewCanvas:rootSceneHost.canvas,initialViewMode,onPrimaryBegin:()=>{if(info.open)info.close();rootSceneHost.arm();},captureFence:{
    acquire:()=>{if(!rootCorpusCanMutate())return false;rootSoundGeneration++;rootSoundPending=false;rootDetail?.cancel();return acquireCaptureOutput('m12');},
    ready:()=>captureOutputReady('m12'),
    markStarted:()=>{if(captureOutputOwned('m12'))captureOutputFence.started=true;},
@@ -2377,15 +2377,15 @@ function ensureRootRecorder(){
  }catch(e){rootRecorderHost?.remove();rootRecorderHost=null;rootRecorder=null;rootDetail?.dispose();rootDetail=null;rootSceneHost?.dispose();rootSceneHost=null;toast('長時間録音の準備ができません。以前の世界はそのままです。');return null;}
 }
 async function restoreRootM12Mode(){
- try{if(typeof indexedDB.databases!=='function')return;const dbs=await indexedDB.databases();if(!dbs.some(d=>d.name==='soundrium-m12-corpus-research-v1'))return;
-  const r=ensureRootRecorder();if(!r)return;let preference=null;try{preference=localStorage.getItem('soundrium-main-view-v1');}catch{}
-  if(preference==='m12'||preference===null&&demo)rootSceneHost.arm();
- }catch{}
+ // Mount the same recorder on the initial screen, with details folded.
+ // Preserve an explicitly selected legacy world. Never migrate originals here.
+ const r=ensureRootRecorder();if(!r)return;
+ let preference=null;try{preference=localStorage.getItem('soundrium-main-view-v1');}catch{}
+ if(preference==='m12'||preference===null&&demo)rootSceneHost.arm();
 }
 function openIntegratedRecorder(){
- if(rootRecorder?.api.active()){rootRecorderHost.hidden=false;return;}
- if(!rootCorpusCanMutate())return;
- info.close();const r=ensureRootRecorder();if(r){rootSceneHost.arm();r.open();}
+ if(!rootRecorder?.api.active()&&!rootCorpusCanMutate())return;
+ info.close();const r=ensureRootRecorder();if(r)r.open();
 }
 async function presentIntegratedCommit(r){
  if(!r.packet)return;const recorder=ensureRootRecorder();if(!recorder)return;
@@ -2539,7 +2539,7 @@ function renderRootM12Guide(){
   if(q.legacyRequested){rootDetail?.setPreferred(false);try{localStorage.setItem('soundrium-m12-detail','light');}catch{}await r.globe.setLegacyArt(null);openInfo('m12-guide');return;}
   if(!detailAllowed)return;try{const a=await ensureRootCorpusSession().send('legacy-art',{revisionHash:p.revisionHash});if(r.stats().world?.revisionHash!==p.revisionHash||r.active())return;await r.globe.setLegacyArt(a.art);openInfo('m12-guide');}catch(e){toast(e.message);}
  },!detailAllowed&&!q.legacyRequested));
- body.append(panelButton('音を追加',()=>openInfo('add-sound')),panelButton('長時間録音を開く',()=>openIntegratedRecorder()),panelButton('従来の庭・しおりへ戻る',()=>{info.close();rootSceneHost.showLegacy();}));
+ body.append(panelButton('音を追加',()=>openInfo('add-sound')),panelButton('録音の詳細設定',()=>openIntegratedRecorder()),panelButton('従来の庭・しおりへ戻る',()=>{info.close();rootSceneHost.showLegacy();}));
 }
 function mountIntegratedCorpus(host){
  try{
@@ -2559,7 +2559,7 @@ document.addEventListener('click',e=>{
 
 function renderAddSound(){
  body.append(create('p','録音するか、WAVを追加すると世界が育ちます。もとの音は残ります。'));
- const recorderCard=create('div',null,'info-card');recorderCard.append(create('b','その場で長く音を録る'),create('p','本体を開いたまま、録音の保全・解析・景色の暫定観測を行います。','note'),panelButton('長時間録音を開く',()=>openIntegratedRecorder(),!rootCorpusCanMutate()));body.append(recorderCard);
+ const recorderCard=create('div',null,'info-card');recorderCard.append(create('b','その場で長く音を録る'),create('p','本体を開いたまま、録音の保全・解析・景色の暫定観測を行います。','note'),panelButton('録音の詳細設定',()=>openIntegratedRecorder(),!rootCorpusCanMutate()));body.append(recorderCard);
  mountIntegratedCorpus(body);
  const legacy=document.createElement('details');legacy.className='m12-later-settings';legacy.append(create('summary','詳しい設定・従来の庭の録音'));body.append(legacy);
  const before=[...body.children];

@@ -3,3 +3,27 @@ export const RECORDER_STYLE=":host{font-family:system-ui,sans-serif;color:#263c3
 
 // Compact host-only shell: detailed controls remain the exact original DOM.
 export const SIMPLE_STYLE="#simpleRecorder{padding:8px;max-height:min(74dvh,680px)}#simpleRecorder .notice{padding:5px 8px;margin:0;font-size:13px}#simpleRecorder section{margin:6px 0;padding:9px}#simpleRecorder h2{margin:0 0 4px;font-size:15px}#simpleRecorder .duration-plan label{font-size:14px}#simpleRecorder .duration-plan strong{font-size:1.2rem;margin:2px 0}#simpleRecorder .duration-fields,#simpleRecorder .duration-presets{margin:3px 0}#simpleRecorder .duration-fields input{min-height:38px}#simpleRecorder .duration-plan .note{font-size:12px;margin:4px 0}#simpleRecorder .grid{gap:4px}#simpleRecorder .simple-actions{display:flex;gap:5px;flex-wrap:wrap;align-items:center}#simpleRecorder .simple-actions button{min-height:44px;flex:1;white-space:normal}#simpleRecorder .simple-actions button[hidden]{display:none}#simpleRecorder #record .grid{grid-template-columns:1fr 1fr}#simpleRecorder #record .grid strong{font-size:13px}#simpleRecorder #record #message,#simpleRecorder #record #liveWorldStatus,#simpleRecorder #record .note{font-size:12px;margin:4px 0}#simpleRecorder .simple-warning:empty{display:none}#simpleRecorder .simple-warning{font-size:13px;color:#8e493d;margin:4px 0;border-left:3px solid #c47b65;padding-left:7px}#simpleRecorder>.simple-details{background:#f7faef;border:1px solid #ccd9c5;border-radius:10px;margin:6px 0;padding:6px 8px}#simpleRecorder summary{cursor:pointer;min-height:36px;padding:6px 2px;line-height:1.4}#simpleRecorder>.simple-details>summary{font-weight:600}#simpleRecorder .simple-details section{margin:6px 0 2px}.drawer-collapse #simpleRecorder>.simple-details{display:none}.drawer-collapse #simpleRecorder #record .note,.drawer-collapse #simpleRecorder #record #message,.drawer-collapse #simpleRecorder #record #progress{display:none}.drawer-collapse #simpleRecorder #record .simple-warning{display:block}.drawer-collapse #simpleRecorder #record .simple-warning:empty{display:none}.drawer-collapse #simpleRecorder{max-height:240px}";
+
+// Root only: one narrow strip, optional detailed panel. Existing standalone
+// styles and independently opened laboratory page remain unchanged.
+export const ROOT_STRIP_STYLE=`
+#simpleRecorder #rootRecordingStrip{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:center;margin:0;padding:7px 10px;background:transparent;border:0;border-radius:0}
+.strip-time{display:grid;grid-template-columns:auto minmax(70px,1fr) auto;align-items:center;gap:6px;min-width:0}
+.strip-time label{font-size:12px;font-weight:600;white-space:nowrap}
+.strip-time input[type=range]{height:44px;min-height:44px;width:100%;margin:0;padding:0;accent-color:#678c79}
+.strip-count{display:flex;flex-direction:column;white-space:nowrap;font-size:11px;line-height:1.25;text-align:right}
+.strip-count strong{font-size:15px}
+.strip-actions{display:flex;align-items:center;gap:4px}
+#primaryRecord,#recordDetails{min-height:44px;margin:0;white-space:nowrap;font-weight:600}
+#primaryRecord{background:#557a63;color:#fffdf4;border-color:#557a63;min-width:105px}
+#primaryRecord[data-recording=true]{background:#915c4e;border-color:#915c4e}
+#recordDetails{font-size:12px;padding-inline:9px}
+#stripStatus{grid-column:1/-1;font-size:12px;line-height:1.4;min-height:17px;overflow-wrap:anywhere}
+#rootRecordingStrip .simple-warning{grid-column:1/-1;margin:0;font-size:12px}
+#simpleRecorder .simple-actions #prepare,#simpleRecorder .simple-actions #start,#simpleRecorder .simple-actions #stop{display:none!important}
+#simpleRecorder .duration-plan>label{display:none}
+.drawer-collapse .bar,.drawer-collapse #simpleRecorder>*:not(#rootRecordingStrip){display:none!important}
+.drawer-collapse #simpleRecorder{padding:0;max-height:none;overflow:visible}
+#simpleRecorder{max-height:min(74dvh,650px)}
+@media(max-width:560px){#simpleRecorder #rootRecordingStrip{grid-template-columns:1fr auto;padding:5px 7px;gap:1px 8px}.strip-time{grid-column:1/-1}.strip-actions{grid-column:1/-1}.strip-actions #primaryRecord{flex:1}#stripStatus{font-size:11px}}
+`;
