@@ -68,7 +68,7 @@ export async function reconstructObservedWorld({sources,readSourceRows,readSourc
   const w=windows.filter(x=>x.scaleSeconds===scale),u=unknown.filter(x=>x.support.scaleSeconds===scale);if(!w.length&&!u.length)continue;
   const r=compileMacroWorld({windows:w,unknownWindows:u},{scaleSeconds:scale,profile:'conditional',lens,calibrationByView:cal[scale]??{},compileLayeredWorld,macroDistance});cal[scale]=r.calibrationByView;
   const byId=new Map(w.map(x=>[x.id,x]));
-  for(const n of r.world.nodes){const o=byId.get(n.id);n.macroStructure=o?o.structure:null;n.macroMorphology=o?o.morphology:null;}
+  for(const n of r.world.nodes){const o=byId.get(n.id);n.macroStructure=o?o.structure:null;n.macroMorphology=o?o.morphology:null;n.macroMotion=o?o.motion:null;}
   layers.push({scaleSeconds:scale,kind:'D-derived-macro',observer:'equal conditional D texture; no mass reconstruction or continuous FFT',world:r.world,ledger:r.ledger});
  }
  const observed=supportLedger.filter(x=>x.state==='observed').length;

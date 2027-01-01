@@ -2,6 +2,7 @@ import {syncRootRecordingStrip} from './root-recording-strip.mjs';
 import {recordingLabel} from './recording-history.mjs';
 import {createMonitorPublisher} from './monitor-protocol.mjs';
 import {createPresentationController} from './presentation-policy.mjs';
+import {registerTerrainForView,terrainViewKey} from './terrain-sidecar.mjs';
 import {verifyWorldRevisionPacket} from './world-revision-contract.mjs';
 import {createWorldView} from './world-view.mjs';
 import {livePreviewDecision,mayDisplayPreview,shouldHoldPreview,isConfirmedWorldOutcome} from './live-preview-policy.mjs';
@@ -61,13 +62,13 @@ function schedulePreview(s){
  $('liveWorldStatus').textContent='保存済みの音と以前の全録音から暫定世界を解析中…';
  previewWorker.postMessage({kind:'preview',id,sessionId:c.sessionId,epoch:c.epoch,budgets:worldBudget(),cacheBudget});
 }
-previewWorker.onmessage=({data:m})=>{
+previewWorker.onmessage=async({data:m})=>{
  if(m.id!==previewJob?.id)return;
  if(m.kind==='progress')return;
  const job=previewJob;previewJob=null;
  if(!mayDisplayPreview({job,scope:previewScope,phase:gateway.phase,enabled:$('liveGrowth').checked}))return;
  if(m.kind==='result'&&m.result.state==='preview'){
-  previewPacket=m.result.packet;monitorObservation=previewPacket.telemetry??null;previewHeld=null;presentWorld();worldInfo();$('liveWorldStatus').textContent='暫定観測ができました（保存済みの音のみ）。景色の切替は表示状態に従います。';
+  const candidate=m.result.packet;await registerTerrainForView(candidate,m.result.terrain);if(!mayDisplayPreview({job,scope:previewScope,phase:gateway.phase,enabled:$('liveGrowth').checked})||previewSeq!==job.id)return;previewPacket=candidate;monitorObservation=previewPacket.telemetry??null;previewHeld=null;presentWorld();worldInfo();$('liveWorldStatus').textContent='暫定観測ができました（保存済みの音のみ）。景色の切替は表示状態に従います。';
  }else {if(m.result?.state==='queued'||m.result?.state==='waiting-prior-observations'||m.message?.includes('preview compact memory budget'))previewDisabled=true;$('liveWorldStatus').textContent=m.kind==='error'?m.message:'暫定世界は処理予算または観測待ちのため保留。録音は継続します。';syncStrip();}
 };
 previewWorker.onerror=()=>{previewJob=null;previewDisabled=true;clearPreview({keep:true});if(previewPacket){previewHeld='pending';worldInfo();}$('liveWorldStatus').textContent='暫定世界の解析を保留しました。録音原音の保全は続きます。';syncStrip();};
@@ -82,14 +83,14 @@ function maybeAutoGrow(){
  if(e&&worldRequest('recording',e))autoCandidate=null;
  else if(!e){autoCandidate=null;worldIssue='原音は保全済み。録音履歴から照合してください。';render();}
 }
-corpusWorker.onmessage=({data:m})=>{if(m.id!==worldJob?.id)return;
+corpusWorker.onmessage=async({data:m})=>{if(m.id!==worldJob?.id)return;
  if(m.kind==='progress'){$('liveWorldStatus').textContent=({archive:'原音保全中','archive-recording':'保存済みの録音を照合中','observe-source':'音響観測を準備中',observation:'音を解析中','world-reconstruction':'全録音の関係から世界を再構築中'})[m.stage]??'世界の準備中…';return;}
  if(worldJob.kind==='load'&&worldJob.externalGeneration!==externalGeneration){worldJob=null;render();maybeAutoGrow();return;}
  const result=m.snapshot??m,confirmed=isConfirmedWorldOutcome(m.kind,m.outcome);
  if(confirmed&&m.adopted&&worldJob.recording&&monitorCaptureKey===JSON.stringify([worldJob.recording.sessionId,worldJob.recording.epoch])){
   confirmedThrough=(result.packet?.support??[]).filter(s=>s.sourceHash===m.adopted.sourceHash&&s.state==='observed').reduce((n,s)=>n+(s.endFrame-s.startFrame)/s.rate,0);
  }
- const changed=Object.hasOwn(result,'packet')&&(result.packet?.revisionHash??null)!==(livePacket?.revisionHash??null);if(changed)livePacket=result.packet;
+ if(result.packet)await registerTerrainForView(result.packet,result.terrain);if(m.id!==worldJob?.id||worldJob.kind==='load'&&worldJob.externalGeneration!==externalGeneration){if(m.id===worldJob?.id){worldJob=null;render();maybeAutoGrow();}return;}const changed=Object.hasOwn(result,'packet')&&((result.packet?.revisionHash??null)!==(livePacket?.revisionHash??null)||(terrainViewKey(result.packet)!==null&&terrainViewKey(result.packet)!==terrainViewKey(livePacket)));if(changed)livePacket=result.packet;
  if(confirmed||changed&&!previewPacket){previewPacket=null;previewHeld=null;presentWorld();worldInfo();}else if(worldJob.kind==='load'&&!previewPacket){presentWorld();}
  else if(previewPacket){previewHeld='pending';worldInfo();}
  if(m.kind==='result'&&m.packet)safeCallback(onCommitted,{packet:m.packet,catalog:m.catalog,outcome:m.outcome});
@@ -198,9 +199,9 @@ for(const id of ['rate','channels','epoch','source','confirmPrefix','confirmAdop
 $('epoch').onchange=()=>{$('confirmAdoptPrefix').checked=false;$('confirmPrefix').checked=false;$('historyMessage').textContent='';render()};
 function closePresentation(){if(downloadURL)URL.revokeObjectURL(downloadURL);monitor.close();presentation.dispose();globe.dispose();corpusWorker.terminate();previewWorker.terminate();}
 window.addEventListener('pagehide',closePresentation,{once:true});if(['garden','garden-walk','inside','map'].includes(initialViewMode))void globe.setMode(initialViewMode);render();worldInfo();worldRequest('load');void run(async()=>{await refresh();msg('録音を開始するか、以前の録音を選べます。');});
-async function acceptCommitted(packet){
+async function acceptCommitted(packet,terrain=null){
  if(captureActive()||worldJob&&worldJob.kind!=='load'||!await verifyWorldRevisionPacket(packet)||captureActive()||worldJob&&worldJob.kind!=='load')return false;
- externalGeneration++;livePacket=packet;previewPacket=null;previewHeld=null;presentWorld();worldInfo();return true;
+ await registerTerrainForView(packet,terrain);if(captureActive()||worldJob&&worldJob.kind!=='load')return false;externalGeneration++;livePacket=packet;previewPacket=null;previewHeld=null;presentWorld();worldInfo();return true;
 }
 return {globe,presentation,acceptCommitted,active:captureActive,busy:()=>captureActive()||uiBusy||!!worldJob,refreshWorld:()=>worldRequest('load'),stop:()=>gateway.stop(),stats:()=>({phase:gateway.phase,world:livePacket,preview:previewPacket,presentation:presentation.snapshot()})};
 }

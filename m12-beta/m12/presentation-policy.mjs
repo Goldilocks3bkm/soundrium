@@ -1,9 +1,10 @@
 // View scheduling only. Capture/observation/commit authority lives elsewhere.
 // An explicit hold retains the visible revision; latest evidence still advances.
+import {terrainViewKey} from './terrain-sidecar.mjs';
 export function presentationKey(packet){
  if(!packet)return 'none';
  if(packet.provisional===true&&packet.prefix)return 'preview:'+packet.prefix.originRoot+':'+packet.prefix.root+':'+packet.prefix.analyzedFrames+':'+(packet.previousRevision??'none');
- if(typeof packet.revisionHash==='string')return 'confirmed:'+packet.revisionHash;
+ if(typeof packet.revisionHash==='string')return 'confirmed:'+packet.revisionHash+(terrainViewKey(packet)?':terrain:'+terrainViewKey(packet):'');
  throw Error('unrecognized presentation packet');
 }
 export function createPresentationController({stage,cancelStage=()=>{},onChange=()=>{}}){

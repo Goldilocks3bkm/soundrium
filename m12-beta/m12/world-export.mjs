@@ -4,6 +4,7 @@
 import {decodeWorldRevisionBytes} from './world-revision-contract.mjs';
 import {VERSION as SPECTRAL_VERSION,spectralSHA,MAX_BYTES as SPECTRAL_MAX} from './spectral-evidence.mjs';
 import {VERSION as CHRONOLOGY_VERSION,MAX_BYTES as CHRONOLOGY_MAX} from './capture-chronology.mjs';
+import {verifyTerrainSidecar,terrainBodyBytes} from './terrain-sidecar.mjs';
 import {checkAbort} from '../long-source-io.mjs';
 const enc=new TextEncoder(),MAX=0xffffffff,need=(v,m)=>{if(!v)throw Error(m)};
 const crcTable=Uint32Array.from({length:256},(_,i)=>{let c=i;for(let j=0;j<8;j++)c=c&1?0xedb88320^(c>>>1):c>>>1;return c>>>0;});
@@ -20,7 +21,7 @@ async function zipStore(items,signal){
  need(offset+size+22<MAX&&items.length<=65535,'ZIP32 total bound');const end=head(22);end.u32(0,0x06054b50);end.u16(8,items.length);end.u16(10,items.length);end.u32(12,size);end.u32(16,offset);
  return new Blob([...parts,...central,end.bytes],{type:'application/zip'});
 }
-export async function makeWorldExport({bodyBytes,revisionHash,version},{signal,spectral=null,chronology=null}={}){
+export async function makeWorldExport({bodyBytes,revisionHash,version},{signal,spectral=null,chronology=null,terrain=null}={}){
  const p=await decodeWorldRevisionBytes(bodyBytes,revisionHash);need(p.version===version,'world export version mismatch');checkAbort(signal);
  const manifest={version:'soundrium.m12.world-export.v1',worldRevision:revisionHash,bodyVersion:version,bodyFile:'world.body.json',sha256File:'world.body.sha256',bodyBytes:bodyBytes.length,sourceCount:p.sourceEvidence.length,scaleSeconds:p.layers.map(l=>l.scaleSeconds),rawAudioIncluded:false,containsObservationMetadata:true,verification:'SHA-256 on exact world.body.json bytes before parsing; do not reserialize'};
  const items=[['world.body.json',bodyBytes],['world.body.sha256',enc.encode(revisionHash+'  world.body.json\n')]];
@@ -34,6 +35,7 @@ export async function makeWorldExport({bodyBytes,revisionHash,version},{signal,s
   manifest.captureChronology={version:chronology.version,bodyFile:'chronology.body.json',sha256File:'chronology.body.sha256',sha256:chronology.sha256,bodyBytes:chronology.bodyBytes.length};
   items.push(['chronology.body.json',chronology.bodyBytes],['chronology.body.sha256',enc.encode(chronology.sha256+'  chronology.body.json\n')]);
  }
+ if(terrain){need(await verifyTerrainSidecar(p,terrain),'terrain companion mismatch');const bytes=terrainBodyBytes(terrain.body);manifest.terrainIntent={version:terrain.version,bodyFile:'terrain.body.json',sha256File:'terrain.body.sha256',sha256:terrain.sha256,bodyBytes:bytes.length};items.push(['terrain.body.json',bytes],['terrain.body.sha256',enc.encode(terrain.sha256+'  terrain.body.json\n')]);}
  items.push(['manifest.json',enc.encode(JSON.stringify(manifest,null,2)+'\n')]);const blob=await zipStore(items,signal);
  checkAbort(signal);return {revisionHash,filename:'Soundrium-world-'+revisionHash.slice(0,16)+'.zip',blob,manifest};
 }

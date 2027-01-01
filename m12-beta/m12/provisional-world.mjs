@@ -4,6 +4,7 @@
 import {pinOpenPrefix,observePinnedOpenPrefix} from './provisional-prefix-observer.mjs';
 import {reconstructObservedWorld} from './adaptive-observed-world.mjs';
 import {compileObservedScene} from './observed-scene-intent.mjs';
+import {terrainFromResult} from './terrain-sidecar.mjs';
 import {checkAbort} from '../long-source-io.mjs';
 const need=(v,m)=>{if(!v)throw Error(m)};
 export async function previewObservedWorld({api,journal,sessionId,epoch,budgets,signal,onProgress,cache=null}){
@@ -28,5 +29,5 @@ export async function previewObservedWorld({api,journal,sessionId,epoch,budgets,
  const telemetry=latest&&local?{startSeconds:latest.n.startFrame/pin.source.rate,endSeconds:latest.n.endFrame/pin.source.rate,scaleSeconds:latest.scale,
   spectrum:Array.isArray(latest.n.detail)?latest.n.detail:null,envelope:local.shape?.bins??null,rmsDb:local.level?.rmsDb??null,centroid:latest.n.geometry?.spectralCentroid??null,
   recurrence:local.structure?.recurrence?.RR??null,rhythmPeriod:local.structure?.rhythm?.periodSeconds??null,kind:latest.scale===1?'native-D':'conditional-D-macro'}:null;
- return {state:'preview',packet:{version:'soundrium.m12.provisional-open-prefix-scene.v1',provisional:true,previousRevision:catalog.head,prefix:{sessionId,epoch,originRoot:pin.snapshot.originRoot,root:pin.snapshot.root,analyzedFrames:pin.source.frames,rate:pin.source.rate,verifiedFrames:pin.proof.verifiedFrames,unknownTail:true},telemetry,policy:{chosenScale:result.plan.chosen.scale,crossScaleMetric:false,canonicalGeometry:false,sceneIntentOnly:true,notDurable:true},layers},plan:result.plan,cache:cache?.stats()??null};
+ const packet={version:'soundrium.m12.provisional-open-prefix-scene.v1',provisional:true,previousRevision:catalog.head,prefix:{sessionId,epoch,originRoot:pin.snapshot.originRoot,root:pin.snapshot.root,analyzedFrames:pin.source.frames,rate:pin.source.rate,verifiedFrames:pin.proof.verifiedFrames,unknownTail:true},telemetry,policy:{chosenScale:result.plan.chosen.scale,crossScaleMetric:false,canonicalGeometry:false,sceneIntentOnly:true,notDurable:true},layers};let terrain=null;try{terrain=await terrainFromResult(packet,result);}catch{}checkAbort(signal);return {state:'preview',packet,terrain,plan:result.plan,cache:cache?.stats()??null};
 }

@@ -2389,7 +2389,7 @@ function openIntegratedRecorder(){
 }
 async function presentIntegratedCommit(r){
  if(!r.packet)return;const recorder=ensureRootRecorder();if(!recorder)return;
- rootSceneHost.arm();if(await recorder.api.acceptCommitted(r.packet)){if(info.open&&panelKind==='add-sound')info.close();toast('新しい観測版を確定しました。造形の準備ができるまで以前の庭を保持します。');}
+ rootSceneHost.arm();if(await recorder.api.acceptCommitted(r.packet,r.terrain)){if(info.open&&panelKind==='add-sound')info.close();toast('新しい観測版を確定しました。造形の準備ができるまで以前の庭を保持します。');}
 }
 function renderRootM12Layers(){
  const r=rootRecorder?.api,session=ensureRootCorpusSession(),s=session.snapshot(),cat=s.catalog;
@@ -2404,6 +2404,7 @@ function renderRootM12Layers(){
 function renderRootM12Appearance(){
  const r=rootRecorder?.api,q=r?.globe.stats(),v=r?.presentation.snapshot().visible?.packet;if(!r||!q){body.append(create('p','新しい世界の準備ができていません。','note'));return;}
  const detail=rootDetail?.snapshot();
+ if(q.terrainVersion)body.append(create('p','音響地表：新しい地表意図 ｜ 有効描画標本 '+(q.terrainSummary?.measuredSamples??0)+' ｜ 新植物 '+(q.specimenSummary?.shown??0)+'/'+(q.specimenSummary?.eligible??0)+'（画面上の描画件数）','note'));
  body.append(create('p','描画の軽さや見た目だけを変更します。原音、観測点、場所、関係の定規は変更しません。','note'),create('p','現在：'+(q.renderer==='webgl2'?'GPU':'CPU')+' ｜ '+q.scale+'秒尺度 ｜ 詳細造形 '+(q.legacyOwners??0)+'地点。'+(q.legacyReason?' '+q.legacyReason:'') ,'note'));
  const changeStyle=async(style)=>{rootStyleToggle.remember(style);r.globe.setStyle(style);try{localStorage.setItem('soundrium-m12-style',style);}catch{}if(r.globe.stats().mode==='map')await r.globe.setMode('garden');openInfo('m12-appearance');};
  body.append(create('b','世界観の見方'),panelButton('庭の世界（具象）',()=>void changeStyle('garden')),panelButton('光の世界',()=>void changeStyle('light')),panelButton('抽象レイヤー',()=>void changeStyle('abstract')),panelButton('音響観測地図',async()=>{await r.globe.setMode('map');openInfo('m12-appearance');}));
@@ -2411,7 +2412,7 @@ function renderRootM12Appearance(){
  panelButton(q.rendererChoice==='gpu'?'CPU描画へ':'GPU描画へ',async()=>{await r.globe.setRenderer(q.rendererChoice==='gpu'?'cpu':'gpu');openInfo('m12-appearance');}),
  panelButton(q.decorations?'音響造形を隠す':'音響造形を表示',()=>{r.globe.setDecorations(!q.decorations);openInfo('m12-appearance');}),
  panelButton(q.threads?'音の糸を隠す':'音の糸を表示',()=>{r.globe.setThreads(!q.threads);openInfo('m12-appearance');}));
- const filter=document.createElement('select');for(const [id,name] of [['all','全種類'],['bamboo-shoot','タケノコ'],['rhythm-chimes','小鐘'],['return-weave','織り壁'],['prediction-fork','予想芽'],['motion-strata','揺らぎの地層']]){const o=document.createElement('option');o.value=id;o.textContent=name;filter.append(o);}filter.value=q.decorationFilter;filter.onchange=()=>r.globe.setDecorationFilter(filter.value);const label=create('label','造形の種類');label.append(filter);body.append(label);
+ const filter=document.createElement('select');for(const [id,name] of [['all','全種類'],['bamboo-shoot','タケノコ'],['rhythm-chimes','小鐘'],['return-weave','織り壁'],['prediction-fork','予想芽'],['motion-strata','揺らぎの地層'],['pinnula-tacita','余白の羽状葉'],['ramus-resonans','分岐する響き'],['campanula-auris','耳を澄ます花']]){const o=document.createElement('option');o.value=id;o.textContent=name;filter.append(o);}filter.value=q.decorationFilter;filter.onchange=()=>r.globe.setDecorationFilter(filter.value);const label=create('label','造形の種類');label.append(filter);body.append(label);
  const held=r.presentation.snapshot().held;body.append(panelButton(held?'VA表示保留を解除':'VA表示保留（録音・解析を継続）',()=>{r.presentation.hold(!held);openInfo('m12-appearance');}),panelButton('従来の造形・配色の設定',()=>{rootSceneHost.showLegacy();openInfo('appearance');}));
 }
 function rootM12SynthesisPlan(){
@@ -2508,6 +2509,7 @@ function renderRootM12Guide(){
    details.append(create('p','値はこの尺度・定規に限ります。描画上の距離、実際の音源位置、未計測の特徴を表す値ではありません。','note'));card.append(details);body.append(card);
   }
 
+  const terrain=r.globe.selectedTerrain?.();if(terrain){const names={grass:'草',rock:'岩',sand:'砂',snow:'雪',ice:'氷',spring:'泉'};const card=create('div',null,'info-card');card.append(create('b','地表の音響観測'),create('p',Object.keys(names).map(k=>names[k]+' '+(Number.isFinite(terrain.terrain.scores[k])?(terrain.terrain.scores[k]*100).toFixed(0)+'%':'未対応')).join(' ｜ ')),create('p','地表強度は個別の観測からの造形候補。合計100%にはなりません。実際の素材や音源の同定ではありません。','note'));for(const plant of terrain.specimens??[])card.append(create('p',({'pinnula-tacita':'余白の羽状葉','ramus-resonans':'分岐する響き','campanula-auris':'耳を澄ます花'}[plant.kind]??plant.kind)+'：'+(plant.status==='eligible'?'発生候補':plant.status==='unavailable'?'根拠未対応':'条件外'),'note'));body.append(card);}
   const selectedRevision=p.revisionHash,selectedId=n.id;
   const playable=!p.provisional&&r.stats().world?.revisionHash===selectedRevision&&!r.active()&&p.support.some(s=>s.id===selectedId&&s.state==='observed');
   body.append(panelButton('選んだ原音を開く',async()=>{releaseRootM12Audio();if(!playable||r.stats().world?.revisionHash!==selectedRevision||r.active())return;try{const v=await ensureRootCorpusSession().send('original',{selection:{revisionHash:selectedRevision,id:selectedId}});if(panelKind!=='m12-guide'||r.globe.stats().selected!==selectedId||r.stats().world?.revisionHash!==selectedRevision)return;rootM12AudioURL=URL.createObjectURL(v.blob);rootM12Audio=document.createElement('audio');rootM12Audio.controls=true;rootM12Audio.src=rootM12AudioURL;body.append(rootM12Audio);}catch(e){toast(e.message);}},!playable));

@@ -7,6 +7,9 @@ import {macroTerrainParameters,macroTerrainSample} from './macro-terrain-field.m
 import {drawMacroForm} from './macro-globe-forms.mjs';
 import {boundedTerrainRise} from '../m6-terrain-composition.mjs';
 import {SCENE_VERSION} from './observed-scene-intent.mjs';
+import {TERRAIN_INTENT_VERSION,TERRAIN_MATERIALS} from './terrain-intent.mjs';
+import {SPECIMEN_VERSION,SPECIMEN_KINDS} from './specimen-intent.mjs';
+import {drawSpecimen,specimenCost} from './specimen-geometry.mjs';
 import {decorationRows,planDecorationLod,DECORATION_KINDS} from './acoustic-decoration-intent.mjs';
 import {drawBamboo,bambooTriangleCost} from './bamboo-geometry.mjs';
 import {drawRhythmChimes,chimeTriangleCost} from './rhythm-chime-geometry.mjs';
@@ -24,6 +27,98 @@ const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]
 function stableAngle(id){let h=2166136261;for(const c of id)h=Math.imul(h^c.charCodeAt(0),16777619);return (h>>>0)/2**32*2*Math.PI;}
 const PI=Math.PI,EXTENT=43,R=34;
 const MAT={forest:[.39,.63,.42],snow:[.89,.91,.95],crystal:[.54,.72,.83],shore:[.81,.72,.48]},BED=[.54,.69,.66];
+// M13 ground materials are display-only observations. They neither imply
+// actual landscape/source type nor replace the original height and support.
+// Each score is independent; null never enters either numerator or denominator.
+export const GROUND_MATERIAL_KEYS=TERRAIN_MATERIALS;
+const GROUND_PALETTE=Object.freeze({
+ grass:[.37,.59,.38],rock:[.52,.52,.55],sand:[.86,.70,.42],
+ snow:[.94,.95,.98],ice:[.47,.77,.87],spring:[.26,.63,.74]
+});
+const scoreOK=x=>F(x)&&x>=0&&x<=1,rgbOK=x=>Array.isArray(x)&&x.length===3&&x.every(scoreOK);
+function groundRows(layer){
+ const map=new Map(),duplicates=new Set();
+ for(const row of Array.isArray(layer.terrainIntent)?layer.terrainIntent:[]){
+  if(!row||typeof row.id!=='string'||row.scaleSeconds!==layer.scaleSeconds||row.version!==TERRAIN_INTENT_VERSION||!row.scores)continue;
+  if(map.has(row.id)){map.delete(row.id);duplicates.add(row.id);continue;}
+  if(!duplicates.has(row.id))map.set(row.id,row);
+ }
+ return map;
+}
+export function newGroundAccumulator(){
+ return {support:0,numerator:[0,0,0,0,0,0],valid:[0,0,0,0,0,0],leaf:[0,0,0],leafWeight:0,roughNumerator:0,roughValid:0};
+}
+// Caller supplies the very same accepted kernel weight used for terrain
+// height/tint, not a second neighborhood or a renderer-dependent selection.
+export function accumulateGroundMaterial(a,w,row){
+ if(!F(w)||w<0||w>1)throw Error('invalid ground material support');
+ a.support+=w;if(!row||w===0)return;
+ for(let i=0;i<GROUND_MATERIAL_KEYS.length;i++){const v=row.scores?.[GROUND_MATERIAL_KEYS[i]];if(scoreOK(v)){a.numerator[i]+=w*v;a.valid[i]+=w;}}
+ const grass=row.scores?.grass;
+ if(scoreOK(grass)&&grass>0&&rgbOK(row.leafColor)){const q=w*grass;a.leafWeight+=q;for(let k=0;k<3;k++)a.leaf[k]+=row.leafColor[k]*q;}
+ if(scoreOK(row.roughness)){a.roughNumerator+=w*row.roughness;a.roughValid+=w;}
+}
+function resetGroundAccumulator(a){
+ a.support=0;a.numerator.fill(0);a.valid.fill(0);a.leaf.fill(0);a.leafWeight=0;a.roughNumerator=0;a.roughValid=0;return a;
+}
+export function finishGroundMaterial(a){
+ const score=(n,v)=>v>0?C(n/v):null,coverage=v=>a.support>0?C(v/a.support):0;
+ return {scores:a.valid.map((v,i)=>score(a.numerator[i],v)),coverage:a.valid.map(coverage),
+   leafColor:a.leafWeight>0?a.leaf.map(v=>C(v/a.leafWeight)):null,
+   roughness:score(a.roughNumerator,a.roughValid),roughnessCoverage:coverage(a.roughValid),support:a.support};
+}
+// Compact temporary field for the second (paint-only) pass. Double precision
+// retains the exact support arithmetic. Diagnostic objects are opt-in.
+const GROUND_SAMPLE_WIDTH=18;
+function storeGroundSample(out,k,a){
+ const i=k*GROUND_SAMPLE_WIDTH;
+ out.set(a.numerator,i);out.set(a.valid,i+6);out.set(a.leaf,i+12);
+ out[i+15]=a.leafWeight;out[i+16]=a.roughNumerator;out[i+17]=a.roughValid;
+}
+function readGroundSample(buf,k,support,a){
+ const i=k*GROUND_SAMPLE_WIDTH;
+ a.support=support;
+ for(let q=0;q<6;q++){a.numerator[q]=buf[i+q];a.valid[q]=buf[i+6+q];}
+ for(let q=0;q<3;q++)a.leaf[q]=buf[i+12+q];
+ a.leafWeight=buf[i+15];a.roughNumerator=buf[i+16];a.roughValid=buf[i+17];
+ return finishGroundMaterial(a);
+}
+const smooth=(a,b,x)=>{const t=C((x-a)/(b-a));return t*t*(3-2*t);};
+function surfacePattern(k,[x,y,z],roughness){
+ // Spatial phase is fixed in world coordinates, including seam/poles, and
+ // independent of row order, screen zoom, and time. These are material
+ // drawing marks, not measured additional evidence or a physical normal.
+ const s=(a,b,c)=>Math.sin(a*x+b*y+c*z),fine=s(1.41,1.17,1.23),grain=s(.89,-1.23,1.49)*fine;
+ if(k==='grass')return .045*fine+.038*grain;
+ if(k==='rock')return .09*s(.6,.77,1.11)+.09*grain*(.55+.45*(roughness??.5));
+ if(k==='sand')return .075*s(.47,.33,.72)+.025*fine;
+ if(k==='snow')return .025*fine+.015*grain;
+ if(k==='ice')return .055*s(.42,.84,1.27)+.075*Math.pow(Math.max(0,s(.4,1.12,.62)),5);
+ return .08*s(.23,.48,.76)+.13*Math.pow(Math.max(0,s(.81,.54,-.61)),7);
+}
+export function paintGroundMaterial(base,m,point,{slope=0}={}){
+ if(!m||m.support<=0)return {color:base,effective:[0,0,0,0,0,0]};
+ const relative=m.scores.map((v,i)=>v===null?0:v*m.coverage[i]);
+ // Suppress visible water sheen on steep surfaces; score and support remain
+ // available in diagnostics. No global sea-level, excavation or displacement.
+ relative[5]*=1-smooth(.10,.40,slope);
+ const total=relative.reduce((a,v)=>a+v,0),support=C(m.support),effective=relative.map(v=>v*support);
+ // The diagnostic contribution includes bounded geometric support; it is
+ // independent of artistic color enhancement used for legibility.
+ if(total<=0)return {color:base,effective};
+ const peak=Math.max(...relative),mix=support*C(peak*1.28,0,.95),roughness=m.roughness===null?null:m.roughness*m.roughnessCoverage;
+ let tint=[0,0,0];
+ for(let i=0;i<GROUND_MATERIAL_KEYS.length;i++){
+  if(relative[i]===0)continue;
+  const k=GROUND_MATERIAL_KEYS[i];let col=GROUND_PALETTE[k];
+  if(k==='grass'&&m.leafColor)col=add(mul(col,.32),mul(m.leafColor,.68));
+  const pattern=surfacePattern(k,point,roughness),shade=1+pattern;
+  // Soft chromatic transitions; no global rank or forced exclusive biome.
+  tint=add(tint,mul(col.map(v=>C(v*shade)),relative[i]/total));
+ }
+ return {color:add(mul(base,1-mix),mul(tint,mix)),effective};
+}
+
 export function globeFrame(x,z){
  const lon=C(x/EXTENT,-1,1)*PI,lat=C(z/EXTENT,-1,1)*PI/2,c=Math.cos(lat);
  return {radial:[Math.sin(lon)*c,Math.sin(lat),Math.cos(lon)*c],east:[Math.cos(lon),0,-Math.sin(lon)],north:[-Math.sin(lon)*Math.sin(lat),Math.cos(lat),-Math.cos(lon)*Math.sin(lat)]};
@@ -51,27 +146,45 @@ export function meshPlanarHeight(x,z,segments,rings,positions){
 }
 function hsl({h,s,l}){const a=s*Math.min(l,1-l),k=n=>(n+h*12)%12,f=n=>l-a*Math.max(-1,Math.min(k(n)-3,9-k(n),1));return [f(0),f(8),f(4)];}
 function tint(form){return Object.keys(MAT).reduce((a,k)=>add(a,mul(MAT[k],form.contextual[k])),[0,0,0]);}
-export function buildObservedGlobe(layer,{segments=64,rings=32,mode='outside',detail='full',decorations=false,selected=null,decorationBudget=null,decorationFilter='all',threads=false,threadBudget=2600,terrainIndex=true}={}){
+export function buildObservedGlobe(layer,{segments=64,rings=32,mode='outside',detail='full',decorations=false,selected=null,decorationBudget=null,decorationFilter='all',specimenBudget=null,threads=false,threadBudget=2600,terrainIndex=true,terrainDiagnosticsRows=false}={}){
  if(layer?.scene?.version!==SCENE_VERSION||layer.scene.scaleSeconds!==layer.scaleSeconds||!Number.isInteger(segments)||segments<16||segments>128||!Number.isInteger(rings)||rings<8||rings>64||!['outside','inside','garden'].includes(mode)||!['full','medium','low'].includes(detail))throw Error('invalid globe mesh parameters or scene intent');
- const garden=mode==='garden',dir=mode==='inside'?-1:1,forms=new Map(layer.scene.nodes.map(n=>[n.id,n.form])),owners=[];
+ const garden=mode==='garden',dir=mode==='inside'?-1:1,forms=new Map(layer.scene.nodes.map(n=>[n.id,n.form])),owners=[],terrainRows=groundRows(layer),hasTerrainIntent=Array.isArray(layer.terrainIntent);
  for(const n of [...layer.nodes].sort((a,b)=>cmp(a.id,b.id))){
   const f=forms.get(n.id);if(!f||!n.comparable||!n.position.every(F))continue;
   const frame=globeFrame(n.position[0],n.position[2]);
   const macro=layer.scaleSeconds===1?null:macroTerrainParameters(f,layer.scaleSeconds),base=tint(f),paint=macro?add(mul(base,.66),mul(hsl(f.color),.34)):base;
-  owners.push({id:n.id,node:n,frame,form:f,color:paint,angular:.055+.12*f.radius,cosAngular:Math.cos(.055+.12*f.radius),macro});
+  owners.push({id:n.id,node:n,frame,form:f,color:paint,angular:.055+.12*f.radius,cosAngular:Math.cos(.055+.12*f.radius),macro,terrain:terrainRows.get(n.id)??null});
  }
+ const sharedMaterial=hasTerrainIntent?newGroundAccumulator():null;
  const ground=owners.filter(o=>o.node.zone!=='sky'),supportIndex=garden?createPlanarTerrainSupportIndex(ground,{radius:R,enabled:terrainIndex}):createTerrainSupportIndex(ground,{enabled:terrainIndex});
- function field(radial){
-  let max=0,total=0,wSum=0,col=[0,0,0];
+ function field(radial,includeMaterials=false){
+  let max=0,total=0,wSum=0,col=[0,0,0];const material=sharedMaterial&&includeMaterials?resetGroundAccumulator(sharedMaterial):null;
   const candidates=garden?supportIndex.candidates(radial[0],radial[2]):supportIndex.candidates(radial);
-  for(const o of candidates){let w,term;const sample=garden?normalize([radial[0]-o.node.position[0],R,radial[2]-o.node.position[2]]):radial,frame=garden?{radial:[0,1,0],east:[1,0,0],north:[0,0,1]}:o.frame;if(o.macro){const q=macroTerrainSample(frame,o.macro,sample);if(!q)continue;({w,term}=q);}else{const cosine=C(dot(frame.radial,sample),-1,1);if(cosine<o.cosAngular)continue;const angle=Math.acos(cosine);if(angle>=o.angular)continue;w=(1-(angle/o.angular)**2)**2;term=w*o.form.rise*1.9;}max=Math.max(max,term);total+=term;wSum+=w;col=add(col,mul(o.color,w));}
+  for(const o of candidates){let w,term;const sample=garden?normalize([radial[0]-o.node.position[0],R,radial[2]-o.node.position[2]]):radial,frame=garden?{radial:[0,1,0],east:[1,0,0],north:[0,0,1]}:o.frame;if(o.macro){const q=macroTerrainSample(frame,o.macro,sample);if(!q)continue;({w,term}=q);}else{const cosine=C(dot(frame.radial,sample),-1,1);if(cosine<o.cosAngular)continue;const angle=Math.acos(cosine);if(angle>=o.angular)continue;w=(1-(angle/o.angular)**2)**2;term=w*o.form.rise*1.9;}max=Math.max(max,term);total+=term;wSum+=w;col=add(col,mul(o.color,w));if(material)accumulateGroundMaterial(material,w,o.terrain);}
   const h=boundedTerrainRise(max,total),mix=C(wSum,0,1);
   let color=wSum>0?add(mul(BED,1-mix),mul(col,mix/wSum)):BED;
   if(layer.scaleSeconds!==1&&wSum>0){const snow=C(h/5)*.16; color=add(mul(color,1-snow),mul([.94,.95,.91],snow));}
-  return {height:h,support:wSum,color};
+  return {height:h,support:wSum,color,material};
  }
- const pos=[],colors=[],indices=[],heights=[],supports=[];
- for(let j=0;j<=rings;j++){const z=(j/rings*2-1)*EXTENT;for(let i=0;i<=segments;i++){const x=(i/segments*2-1)*EXTENT,v=garden?[x,0,z]:globeFrame(x,z).radial,f=field(v);pos.push(...(garden?[x,f.height,z]:mul(v,R+dir*f.height)));colors.push(...f.color);heights.push(f.height);supports.push(f.support);}}
+ const pos=[],colors=[],indices=[],heights=[],supports=[],sampleCount=(segments+1)*(rings+1),materialSamples=hasTerrainIntent?new Float64Array(sampleCount*GROUND_SAMPLE_WIDTH):null;
+ for(let j=0;j<=rings;j++){const z=(j/rings*2-1)*EXTENT;for(let i=0;i<=segments;i++){const x=(i/segments*2-1)*EXTENT,v=garden?[x,0,z]:globeFrame(x,z).radial,f=field(v,true);pos.push(...(garden?[x,f.height,z]:mul(v,R+dir*f.height)));colors.push(...f.color);heights.push(f.height);supports.push(f.support);if(materialSamples)storeGroundSample(materialSamples,j*(segments+1)+i,f.material);}}
+ // Existing height, topology, support and owner anchors remain byte-for-byte
+ // identical. The second pass affects paint only, using the displayed slope.
+ const terrainMaterials=hasTerrainIntent?{keys:GROUND_MATERIAL_KEYS.slice(),...(terrainDiagnosticsRows?{rows:[]}:{ }),summary:null}:null;
+ if(terrainMaterials){
+  const stride=segments+1,summary=Object.fromEntries(GROUND_MATERIAL_KEYS.map(k=>[k,{valid:0,coverageSum:0,displayContribution:0,dominant:0,pure:0}]));let supported=0,measured=0;
+  const vertex=(i,j)=>C(j,0,rings)*stride+(garden?C(i,0,segments):((i%segments)+segments)%segments);
+  const sourcePoint=(i,j)=>{const x=(i/segments*2-1)*EXTENT,z=(j/rings*2-1)*EXTENT;return garden?[x,0,z]:mul(globeFrame(x,z).radial,R);};
+  for(let j=0;j<=rings;j++)for(let i=0;i<=segments;i++){
+   const k=j*stride+i,m=readGroundSample(materialSamples,k,supports[k],sharedMaterial),p=sourcePoint(i,j);let slope=0;
+   if(m.scores[5]>0&&m.coverage[5]>0)for(const [di,dj] of [[-1,0],[1,0],[0,-1],[0,1]]){const v=vertex(i+di,j+dj),vj=Math.floor(v/stride),vi=v%stride,q=sourcePoint(vi,vj),d=Math.hypot(...p.map((x,l)=>x-q[l]));if(d>1e-6)slope=Math.max(slope,Math.abs(heights[k]-heights[v])/d);}
+   const painted=paintGroundMaterial(colors.slice(k*3,k*3+3),m,p,{slope});for(let q=0;q<3;q++)colors[k*3+q]=painted.color[q];
+   if(terrainDiagnosticsRows)terrainMaterials.rows.push({scores:m.scores,coverage:m.coverage,leafColor:m.leafColor,roughness:m.roughness,roughnessCoverage:m.roughnessCoverage,effective:painted.effective});
+   if(m.support<=0)continue;supported++;if(m.scores.some(v=>v!==null))measured++;
+   const peak=Math.max(...painted.effective);for(let q=0;q<6;q++){const a=summary[GROUND_MATERIAL_KEYS[q]],v=painted.effective[q];if(m.scores[q]!==null)a.valid++;a.coverageSum+=m.coverage[q];a.displayContribution+=v;if(v>=.65)a.pure++;if(v>0&&v===peak)a.dominant++;}
+  }
+  terrainMaterials.summary={supportedSamples:supported,measuredSamples:measured,sampleCount,byMaterial:summary,meaning:'display grid samples, not area or physical terrain estimates; effective contribution=score×valid coverage×bounded geometric support (spring additionally slope-gated); dominant ties may overlap'};
+ }
  for(let j=0;j<rings;j++)for(let i=0;i<segments;i++){const a=j*(segments+1)+i,b=a+1,c=a+segments+1,d=c+1;if(garden)indices.push(a,d,b,a,c,d);else indices.push(a,b,d,a,d,c);}
  const tris=[],anchors=[],macroFamilies={},stereoById=new Map((layer.stereo?.rows??[]).filter(x=>x.state==='observed').map(x=>[x.ownerId,x.observation]));let stereoOwners=0;
  function triangle(a,b,c,color,id,role){tris.push({p:[a,b,c],color,id,...(role?{role}:{})});}
@@ -120,6 +233,34 @@ export function buildObservedGlobe(layer,{segments=64,rings=32,mode='outside',de
   decorationTriangles+=tris.length-before;decorationLods[ornamentDetail]=(decorationLods[ornamentDetail]??0)+1;decorationAnchors.push({ownerId:o.id,motif:d.kind,detail:ornamentDetail,position:base,pickPosition:local(0,ornamentDetail==='marker'?.055:d.parameters.height*.55,0),radial:rr});
  }
  const decorationSummary={enabled:!!decorations,eligible:choice.eligible,eligibleAll:rows.filter(r=>r.status==='eligible').length,filter:decorationFilter,shown:decorationAnchors.length,markers:decorationLods.marker??0,triangles:decorationTriangles,budget,lods:decorationLods,shownIds:decorationAnchors.map(a=>a.ownerId),byKind:Object.fromEntries(DECORATION_KINDS.map(k=>[k,{enabled:decorationFilter==='all'||decorationFilter===k,eligible:rows.filter(r=>r.kind===k&&r.status==='eligible').length,shown:decorationAnchors.filter(a=>a.motif===k).length}]))};
+ // Three independent blue botanical studies share the appearance toggle and
+ // filter, but have their own triangle allowance/reports. Preserve existing
+ // decorations, acoustic anchors and owner IDs. No cross-scale plant inference.
+ const knownSpecimens=new Map(),duplicateSpecimens=new Set();let refusedSpecimens=0;
+ for(const d of Array.isArray(layer.specimenIntent)?layer.specimenIntent:[]){
+  if(layer.scaleSeconds!==1||d?.scaleSeconds!==layer.scaleSeconds||d?.version!==SPECIMEN_VERSION||!SPECIMEN_KINDS.includes(d?.kind)||d.status!=='eligible')continue;
+  const o=byOwner.get(d.ownerId),e=d.evidence?.support;
+  if(!o||o.node.zone==='sky'||d.sourceHash!==o.node.sourceHash||!e||e.sourceHash!==o.node.sourceHash||e.startFrame!==o.node.startFrame||e.endFrame!==o.node.endFrame||e.comparisonDomain!==o.node.comparisonDomain){refusedSpecimens++;continue;}
+  const key=JSON.stringify([d.ownerId,d.kind]);if(knownSpecimens.has(key)){knownSpecimens.delete(key);duplicateSpecimens.add(key);refusedSpecimens++;continue;}
+  if(!duplicateSpecimens.has(key))knownSpecimens.set(key,d);
+ }
+ const specimenRows=[...knownSpecimens.values()],activeSpecimens=specimenRows.filter(d=>decorationFilter==='all'||d.kind===decorationFilter),specimenAllowance=specimenBudget??Math.min(budget,SPECIMEN_KINDS.includes(decorationFilter)?budget:detail==='full'?3200:detail==='medium'?1800:900);
+ const specimenChoice=planDecorationLod(activeSpecimens,selected,decorations?specimenAllowance:0,detail,specimenCost,'marker'),specimenAnchors=[],specimenLods={};let specimenTriangles=0;
+ for(const {row:d,detail:ornamentDetail} of specimenChoice.shown){
+  const o=byOwner.get(d.ownerId),p=d.parameters; if(!p||!F(p.width)||p.width<=0||p.width>3||!F(p.height)||p.height<=0||p.height>3){refusedSpecimens++;continue;}
+  const {radial,east,north}=garden?{radial:[0,1,0],east:[1,0,0],north:[0,0,1]}:o.frame,angle=stableAngle(o.id)+(SPECIMEN_KINDS.indexOf(d.kind)+.5)*2*PI/5,distance=o.form.radius*.9*1.6+p.width/2+.22,offset=add(mul(east,Math.cos(angle)*distance),mul(north,Math.sin(angle)*distance));
+  const rr=garden?[0,1,0]:normalize(add(mul(radial,R),offset)),heading=garden?[1,0,0]:normalize(add(east,mul(rr,-dot(east,rr)))),across=garden?[0,0,1]:normalize(cross(rr,heading)),surface=garden?null:(meshSurfaceRadius(rr,segments,rings,pos)??(R+dir*field(rr).height));
+  const dx=garden?C(o.node.position[0]+offset[0],-EXTENT,EXTENT):0,dz=garden?C(o.node.position[2]+offset[2],-EXTENT,EXTENT):0,base=garden?[dx,meshPlanarHeight(dx,dz,segments,rings,pos)+.012,dz]:mul(rr,surface+dir*.012);
+  const local=(x,y,z)=>add(base,add(add(mul(heading,x),mul(across,z)),mul(rr,dir*y))),emitted=[];
+  // One refused/malformed exhibit cannot damage the rest of the world.
+  try{drawSpecimen({kind:d.kind,parameters:p,detail:ornamentDetail,local,emit:(a,b,c,color)=>emitted.push({p:[a,b,c],color,id:o.id,role:'acoustic-decoration',motif:d.kind})});}
+  catch{refusedSpecimens++;continue;}
+  if(!emitted.length||emitted.some(t=>!t.p.every(v=>v.every(F))||!rgbOK(t.color))){refusedSpecimens++;continue;}
+  for(const t of emitted)tris.push(t);specimenTriangles+=emitted.length;specimenLods[ornamentDetail]=(specimenLods[ornamentDetail]??0)+1;
+  const anchor={ownerId:o.id,motif:d.kind,detail:ornamentDetail,position:base,pickPosition:local(0,ornamentDetail==='marker'?.055:p.height*.55,0),radial:rr};
+  specimenAnchors.push(anchor);decorationAnchors.push(anchor);
+ }
+ const specimenSummary={enabled:!!decorations,eligible:specimenChoice.eligible,eligibleAll:specimenRows.length,filter:decorationFilter,shown:specimenAnchors.length,markers:specimenLods.marker??0,triangles:specimenTriangles,budget:specimenAllowance,lods:specimenLods,refused:refusedSpecimens,byKind:Object.fromEntries(SPECIMEN_KINDS.map(k=>[k,{eligible:specimenRows.filter(r=>r.kind===k).length,shown:specimenAnchors.filter(a=>a.motif===k).length}]))};
  const threadSummary=buildAcousticThreads(layer,anchors,{enabled:threads,selected,mode,triangleBudget:threadBudget,surface:r=>garden?meshPlanarHeight(r[0],r[2],segments,rings,pos):(meshSurfaceRadius(r,segments,rings,pos)??(R+dir*field(r).height)),emit:(a,b,c,color,q)=>tris.push({p:[a,b,c],color,id:null,role:'acoustic-thread',edge:[q.a,q.b]})});
- return {version:MESH_VERSION,threadSummary,terrainDiagnostics:supportIndex.stats(),scaleSeconds:layer.scaleSeconds,mode,detail,radius:garden?EXTENT:R,segments,rings,terrain:{positions:pos,colors,indices,heights,supports},objects:tris,anchors,decorationAnchors,decorationSummary,stereoOwners,macroFamilies,geometryMeaning:garden?'editorial planar garden projection, same-scale supports, no acoustic distance inferred':'editorial 3D scene, supported same-scale observations; neutral sphere elsewhere; no acoustic distance inferred'};
+ return {version:MESH_VERSION,threadSummary,terrainDiagnostics:supportIndex.stats(),scaleSeconds:layer.scaleSeconds,mode,detail,radius:garden?EXTENT:R,segments,rings,terrain:{positions:pos,colors,indices,heights,supports,...(terrainMaterials?{materials:terrainMaterials}:{})},objects:tris,anchors,decorationAnchors,decorationSummary,specimenAnchors,specimenSummary,stereoOwners,macroFamilies,geometryMeaning:garden?'editorial planar garden projection, same-scale supports, no acoustic distance inferred':'editorial 3D scene, supported same-scale observations; neutral sphere elsewhere; no acoustic distance inferred'};
 }
