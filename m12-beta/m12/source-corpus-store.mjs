@@ -9,7 +9,7 @@ import {isRawInput,hashRawSource,referenceBinding,resolveStoredReference,assertS
 import {validateFloatSpan,checkAbort} from '../long-source-io.mjs';
 import {reconstructObservedWorld} from './adaptive-observed-world.mjs';
 import {makeWorldRevisionPacket,encodeWorldRevisionPacket,decodeWorldRevisionBytes} from './world-revision-contract.mjs';
-import {terrainFromResult,terrainFromVerifiedPages,verifyTerrainSidecar,TERRAIN_SIDECAR_VERSION} from './terrain-sidecar.mjs';
+import {terrainFromResult,terrainFromVerifiedPages,verifyTerrainSidecar,TERRAIN_SIDECAR_VERSION,hasCurrentSky} from './terrain-sidecar.mjs';
 export const DB_NAME='soundrium-m12-corpus-research-v1',VERSION='soundrium.m12.corpus.v1';
 const stores=['sources','raw','pages','occurrences','meta','revisions'],HEAD='head',COUNTER='catalog-revision',SCORE_KEY='m12-score-v1';
 const need=(x,m)=>{if(!x)throw Error(m)},same=(a,b)=>JSON.stringify(a)===JSON.stringify(b),hex=/^[a-f0-9]{64}$/,clone=structuredClone;
@@ -105,7 +105,7 @@ export function createSourceCorpus({factory=globalThis.indexedDB,name=DB_NAME,re
  async function readCurrentWorld(){const h=(await get('meta',HEAD))?.value;if(!h)return null;const row=await get('revisions',h);need(row?.key===h&&row.body instanceof Blob,'world revision missing');return decodeWorldRevisionBytes(new Uint8Array(await row.body.arrayBuffer()),h);}
  const terrainKey=h=>TERRAIN_SIDECAR_VERSION+':'+h;
  async function storeTerrain(packet,receipt){need(await verifyTerrainSidecar(packet,receipt),'terrain receipt mismatch');return tx(['meta'],'readwrite',({s,req,out})=>req(s('meta').get(HEAD),h=>{need(h?.value===packet.revisionHash,'terrain world head changed');s('meta').put({key:terrainKey(packet.revisionHash),value:receipt});out(receipt);}));}
- async function readTerrain(packet,{generate=false,signal,onProgress}={}){if(!packet||!hex.test(packet.revisionHash))return null;const saved=(await get('meta',terrainKey(packet.revisionHash)))?.value;if(saved&&await verifyTerrainSidecar(packet,saved))return saved;if(!generate)return null;const receipt=await terrainFromVerifiedPages({verifiedPages},packet,{signal,onProgress});checkAbort(signal);try{return await storeTerrain(packet,receipt);}catch(e){/* Independent optional presentation cache; no numeric archive mutation. */if((await get('meta',HEAD))?.value===packet.revisionHash)return receipt;throw e;}}
+ async function readTerrain(packet,{generate=false,signal,onProgress}={}){if(!packet||!hex.test(packet.revisionHash))return null;const saved=(await get('meta',terrainKey(packet.revisionHash)))?.value;if(saved&&await verifyTerrainSidecar(packet,saved)&&(!generate||hasCurrentSky(saved)))return saved;if(!generate)return null;const receipt=await terrainFromVerifiedPages({verifiedPages},packet,{signal,onProgress});checkAbort(signal);try{return await storeTerrain(packet,receipt);}catch(e){/* Independent optional presentation cache; no numeric archive mutation. */if((await get('meta',HEAD))?.value===packet.revisionHash)return receipt;throw e;}}
  // Numeric packet publication with atomic corpus revision CAS. Failure or
  // unobserved sources never retire prior world. Renderer adoption separate.
  async function reconstruct({budgets,signal,lens='detail'}={}){
@@ -122,7 +122,7 @@ export function createSourceCorpus({factory=globalThis.indexedDB,name=DB_NAME,re
   const unchanged=previous?await makeWorldRevisionPacket({result,sourceEvidence:evidence,includeScene:true,previousRevision:previous.previousRevision}):null;
   const encoded=await encodeWorldRevisionPacket(packet);checkAbort(signal);
   const final=await catalog();need(final.revision===initial.revision&&final.head===initial.head&&same(final.sources,initial.sources),'corpus changed during reconstruction');
-  if(unchanged?.revisionHash===initial.head){let terrain=null;try{terrain=await readTerrain(previous);if(!terrain){terrain=await terrainFromResult(previous,result);try{await storeTerrain(previous,terrain);}catch{}}}catch{}return {state:'unchanged',packet:previous,terrain,plan:result.plan};}
+  if(unchanged?.revisionHash===initial.head){let terrain=null;try{terrain=await readTerrain(previous);if(!hasCurrentSky(terrain)){terrain=await terrainFromResult(previous,result);try{await storeTerrain(previous,terrain);}catch{}}}catch{}return {state:'unchanged',packet:previous,terrain,plan:result.plan};}
   await tx(['meta','revisions'],'readwrite',({s,req,out})=>req(s('meta').get(COUNTER),counter=>req(s('meta').get(HEAD),head=>{
    need(count(counter)===initial.revision&&(head?.value??null)===initial.head,'world publication CAS conflict');s('revisions').add({key:packet.revisionHash,body:new Blob([encoded.bodyBytes],{type:'application/json'}),catalogRevision:initial.revision,previous:initial.head});s('meta').put({key:HEAD,value:packet.revisionHash});out(true);
   })));let terrain=null;try{terrain=await terrainFromResult(packet,result);try{await storeTerrain(packet,terrain);}catch{}}catch{}return {state:result.state,packet,terrain,plan:result.plan};

@@ -1,3 +1,4 @@
+import {SKY_NAMES} from './sky-intent.mjs';
 import {syncRootRecordingStrip} from './root-recording-strip.mjs';
 import {recordingLabel} from './recording-history.mjs';
 import {createMonitorPublisher} from './monitor-protocol.mjs';
@@ -27,6 +28,7 @@ let externalGeneration=0;
 let monitorEpoch=0,monitorCaptureKey=null,monitorObservation=null,confirmedThrough=null;
 const previewWorker=new Worker(new URL('./provisional-worker.mjs',import.meta.url),{type:'module'});
 let previewSeq=0,previewJob=null,previewPacket=null,previewScope=null,previewAttempt=0,previewDisabled=false,previewHeld=null;
+for(const [id,name] of Object.entries(SKY_NAMES)){const option=document.createElement('option');option.value=id;option.textContent=name;$('liveDecorationFilter')?.append(option);}
 const globe=createWorldView($('liveWorldCanvas'),{onSelect:n=>{$('worldPoint').textContent=(n.provisional?'録音中の暫定地点：':'選択した地点：')+n.scaleSeconds+'秒の観測区間（停止後に観測世界から原音を開くことができます）'+(globe.decorationDescription()?' ｜ '+globe.decorationDescription():'');worldInfo();},onChange:()=>worldInfo()});
 const presentation=createPresentationController({stage:(p,cb)=>globe.stagePacket(p,cb),cancelStage:()=>globe.cancelStage(),onChange:()=>worldInfo()});
 function presentWorld(){const p=previewPacket??livePacket,scope=previewPacket?JSON.stringify([previewPacket.prefix.sessionId,previewPacket.prefix.epoch]):confirmedThrough!==null?monitorCaptureKey:null,seconds=previewPacket?previewPacket.prefix.analyzedFrames/previewPacket.prefix.rate:confirmedThrough;presentation.offer({packet:p,scope,seconds});}
@@ -37,9 +39,10 @@ const fmt=n=>Number.isFinite(n)?(n>=1e9?(n/1e9).toFixed(2)+' GB':(n/1e6).toFixed
 const sec=n=>Number.isFinite(n)?n.toFixed(1)+'秒':'未確認';
 function syncStrip(){if(!simple||!$('primaryRecord'))return;const v=presentation.snapshot(),cap=lastCapture?.capture;syncRootRecordingStrip(root,{phase:gateway.phase,locked:uiBusy||!!pending||!!worldJob||!!autoCandidate||!!refreshEpoch,active:captureActive(),received:cap?.receivedSeconds,seconds:gateway.plan?.seconds,visibleSeconds:v.visible?.scope===monitorCaptureKey?v.visible.seconds:null,pressure:v.pressure,previewDisabled:previewDisabled||!$('liveGrowth').checked,worldJob:worldJob?.kind,finalizing:!!autoCandidate||!!refreshEpoch,issue:primaryIssue||worldIssue});}
 function worldInfo(){const q=globe.stats(),v=presentation.snapshot(),p=v.visible?.packet,preview=p?.provisional===true,currentScope=v.visible?.scope===monitorCaptureKey;
- $('liveAuto').textContent=q.auto?'自動巡回を停止':['inside','garden-walk'].includes(q.mode)?'お散歩（自動）':q.mode==='garden'?'庭では手動で見渡す':'自動で巡る';$('liveAuto').disabled=!q.auto&&(q.meshState!=='ready'||q.mode==='garden');$('liveViewMode').value=q.mode;$('liveRenderer').value=q.rendererChoice;
+ $('liveAuto').textContent=q.auto?'自動巡回を停止':['inside','garden-walk'].includes(q.mode)?'お散歩（自動）':q.mode==='garden'?'庭では手動で見渡す':'自動で巡る';$('liveAuto').disabled=!q.auto&&(q.meshState!=='ready'||q.mode==='garden');$('liveViewMode').value=q.mode;$('liveRenderer').value=q.rendererChoice;$('liveDecorationFilter').value=q.decorationFilter;
  $('liveWorldInfo').textContent=preview?`暫定世界（表示中）：録音の照合済み ${(p.prefix.analyzedFrames/p.prefix.rate).toFixed(0)}秒＋以前の全観測。 ${q.scale}秒尺度・${q.owners}地点。 ${!currentScope?'以前の録音の景色。':p===previewPacket&&previewHeld==='pending'?'最終確定は保留中。':p===previewPacket&&previewHeld==='finalizing'?'停止後の最終照合中。最後の暫定景色を表示しています。':'原音確定前の再構築です。'}`:p?`確定世界：${q.scale}秒尺度、${q.owners}地点・関係 ${q.nearEdges}。 ${q.meshState==='ready'?'3D造形試作（'+(q.renderer==='webgl2'?'GPU':'CPU')+'）':q.meshState==='building'?'造形準備中':'観測地図'}。`:'まだ表示済みの世界はありません。';
  if(q.decorations&&q.decorationSummary)$('liveWorldInfo').textContent+=' 音響造形 '+q.decorationSummary.shown+'/'+q.decorationSummary.eligible+'個（簡易標識 '+(q.decorationSummary.markers??0)+'）';
+ if(q.skySummary&&q.decorations)$('liveWorldInfo').textContent+=' 空の標本 '+q.skySummary.shown+'/'+q.skySummary.eligible+'（表示/主候補）';
  if(q.mode!=='map'&&q.threads&&q.threadSummary)$('liveWorldInfo').textContent+=' 音の糸 '+q.threadSummary.shown+'/'+q.threadSummary.eligible+'件。';
  if(!q.selected)$('worldPoint').textContent='';const waiting=v.latest?.key!==v.visible?.key,latest=v.latest?.packet,latestSeconds=v.latest?.scope===monitorCaptureKey?v.latest?.seconds:null;
  $('presentationInfo').textContent=(v.held?'VA表示を保留中。録音・解析・確定は続きます。':v.pressure?'録音優先。景色の切替を保留しています。':v.error?'新しい景色の準備を保留。以前の景色を保持します。':v.pending?'新しい景色を準備中。切替まで直前の景色を保持します。':'景色は自動追随。')+(waiting&&latest?' 最新解析 '+(Number.isFinite(latestSeconds)?latestSeconds.toFixed(1)+'秒':'確定世界')+'／切替待ち。':'')+(v.error?' '+v.error:'');

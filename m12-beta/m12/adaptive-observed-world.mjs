@@ -1,6 +1,7 @@
 // M12 first numeric reconstruction, not production geometry or durable state.
 // Uses existing exact D numeric observations and existing conditional macro
 // definition. No C/T/L masquerade, no cross-scale distances, no dropped source.
+import {skySpanWitness} from './sky-intent.mjs';
 import {planWorldResolution} from './world-resolution-plan.mjs';
 import {compileMacroObservations,macroDistance} from '../m11-live-v4/m11-g1-structure-research/macro-observer-bounded.mjs';
 import {compileMacroWorld} from '../macro-world.mjs';
@@ -18,7 +19,7 @@ export async function reconstructObservedWorld({sources,readSourceRows,readSourc
  check(Array.isArray(provisionalSourceIds)&&provisionalSourceIds.every(id=>sources.some(s=>s.id===id&&s.unknownTail===true)),'provisional source scope mismatch');
  const plan=planWorldResolution({sources,verifiedScales:[1,5,30],budgets,bytesByScale:{1:1024,5:4096,30:24576}});
  if(!plan.chosen.fits)return {version:VERSION,state:'queued',reason:'current computation budget: no verified full-corpus profile fits',plan,previousRoot,world:null,fullGeometry:false};
- const one=[],windows=[],unknown=[],supportLedger=[],checkAbort=()=>{if(signal?.aborted)throw Error('aborted')};let expected=0,maxSourcePageRows=0,maxStructureInputRows=0,pagesRead=0;
+ const one=[],windows=[],unknown=[],supportLedger=[],skyWitnessById=Object.create(null),checkAbort=()=>{if(signal?.aborted)throw Error('aborted')};let expected=0,maxSourcePageRows=0,maxStructureInputRows=0,pagesRead=0;
  // Use source-aligned 30-second pages. Every 1/5/30s planned block lies
  // entirely within one page; no boundary changes the measurement definition.
  // Legacy callback is supported for small fixtures, not a bounded-I/O claim.
@@ -55,6 +56,11 @@ export async function reconstructObservedWorld({sources,readSourceRows,readSourc
    for(const {scale,a,b} of wanted){expected++;let id=null,state='unobserved';
     if(scale===1){const r=byIndex.get(a);if(r){const t=timeline.byId[r.id];one.push({...r,localStructure:t?{rhythm:r.previewLocalStructure?.rhythm??t.rhythm,recurrence:r.previewLocalStructure?.recurrence??t.recurrence,predictability:t.predictability}:null});id=r.id;state='observed';}}
     else{const v=map.get(key(scale,a,b));if(v?.available){windows.push(v.w);id=v.w.id;state='observed';}else if(v){unknown.push(v.w);id=v.w.id;}}
+    if(id&&state==='observed'){
+     const children=[];for(let f=a;f<b;f+=s.rate){const r=byIndex.get(f);if(r)children.push(r);}
+     const witness=skySpanWitness(children,{sourceHash:s.sourceId,domain:s.domain,rate:s.rate,startFrame:a,endFrame:b,scaleSeconds:scale});
+     if(witness)skyWitnessById[id]=witness;
+    }
     supportLedger.push({sourceHash:s.sourceId,domain:s.domain,rate:s.rate,startFrame:a,endFrame:b,scaleSeconds:scale,id,state});
    }
    cursor=page.endSecond;
@@ -72,5 +78,5 @@ export async function reconstructObservedWorld({sources,readSourceRows,readSourc
   layers.push({scaleSeconds:scale,kind:'D-derived-macro',observer:'equal conditional D texture; no mass reconstruction or continuous FFT',world:r.world,ledger:r.ledger});
  }
  const observed=supportLedger.filter(x=>x.state==='observed').length;
- return {version:VERSION,state:provisionalSourceIds.length?'numeric-preview':observed===expected&&!plan.chosen.sources.some(s=>Number(s.knownFringeFrames)>0||Number(s.unobservedFrames)>0)?'numeric-reconstructed':'numeric-partial',plan,previousRoot,calibrationByScale:cal,supportLedger,observed,unobserved:expected-observed,layers,fullGeometry:false,measurementAuthority:'caller supplied independently verified D rows; conditional macro arithmetic',crossScaleMetric:false,provisionalSourceIds:[...provisionalSourceIds],sourcePolicy:'all known spans considered; incomplete evidence retained as unknown',processing:{pagedInput:paged,maxSourcePageRows,maxStructureInputRows,pagesRead,retainedDetailedRows:one.length,selectedMacroRows:windows.length}};
+ return {version:VERSION,state:provisionalSourceIds.length?'numeric-preview':observed===expected&&!plan.chosen.sources.some(s=>Number(s.knownFringeFrames)>0||Number(s.unobservedFrames)>0)?'numeric-reconstructed':'numeric-partial',plan,previousRoot,calibrationByScale:cal,supportLedger,skyWitnessById,observed,unobserved:expected-observed,layers,fullGeometry:false,measurementAuthority:'caller supplied independently verified D rows; conditional macro arithmetic',crossScaleMetric:false,provisionalSourceIds:[...provisionalSourceIds],sourcePolicy:'all known spans considered; incomplete evidence retained as unknown',processing:{pagedInput:paged,maxSourcePageRows,maxStructureInputRows,pagesRead,retainedDetailedRows:one.length,selectedMacroRows:windows.length}};
 }

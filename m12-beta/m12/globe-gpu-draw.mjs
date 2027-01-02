@@ -37,7 +37,7 @@ export function createGpuGlobe(canvas,{onLost=()=>{}}={}){
  function setLegacy(transport,revisionHash){
   if(transport===legacySource)return;clearLegacy();if(!transport||!source)return;
   const mounted=mountLegacyInstances(source,transport,revisionHash);
-  try{const rows=source.objects.filter(q=>q.role==='stereo'||q.role==='acoustic-decoration'||q.role==='acoustic-thread'||!mounted.ownerIds.has(q.id));
+  try{const rows=source.objects.filter(q=>q.role==='stereo'||q.role==='acoustic-decoration'||q.role==='sky-habitat'||q.role==='acoustic-thread'||!mounted.ownerIds.has(q.id));
    if(rows.length){const ge=makeGpuGeometry({...source,objects:rows});ge.terrain.dispose();filtered=new THREE.Mesh(ge.objects,objMat);filteredRows=rows;group.add(filtered);}
    legacyMounted=mounted;legacySource=transport;group.add(mounted.group);objects.visible=false;
   }catch(e){mounted.dispose();clearLegacy();throw e;}

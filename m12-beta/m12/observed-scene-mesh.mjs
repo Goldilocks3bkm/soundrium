@@ -1,3 +1,4 @@
+import {buildSkyHabitats} from './sky-geometry.mjs';
 // Renderer-neutral M12 globe mesh candidate. Real 3D Cartesian triangles,
 // generated from fixed acoustic display coordinates and scene intent. Neither
 // physical terrain nor the legacy M7 mesh; exact acoustic graph never changes.
@@ -146,7 +147,7 @@ export function meshPlanarHeight(x,z,segments,rings,positions){
 }
 function hsl({h,s,l}){const a=s*Math.min(l,1-l),k=n=>(n+h*12)%12,f=n=>l-a*Math.max(-1,Math.min(k(n)-3,9-k(n),1));return [f(0),f(8),f(4)];}
 function tint(form){return Object.keys(MAT).reduce((a,k)=>add(a,mul(MAT[k],form.contextual[k])),[0,0,0]);}
-export function buildObservedGlobe(layer,{segments=64,rings=32,mode='outside',detail='full',decorations=false,selected=null,decorationBudget=null,decorationFilter='all',specimenBudget=null,threads=false,threadBudget=2600,terrainIndex=true,terrainDiagnosticsRows=false}={}){
+export function buildObservedGlobe(layer,{segments=64,rings=32,mode='outside',detail='full',decorations=false,selected=null,decorationBudget=null,decorationFilter='all',specimenBudget=null,skyBudget=undefined,threads=false,threadBudget=2600,terrainIndex=true,terrainDiagnosticsRows=false}={}){
  if(layer?.scene?.version!==SCENE_VERSION||layer.scene.scaleSeconds!==layer.scaleSeconds||!Number.isInteger(segments)||segments<16||segments>128||!Number.isInteger(rings)||rings<8||rings>64||!['outside','inside','garden'].includes(mode)||!['full','medium','low'].includes(detail))throw Error('invalid globe mesh parameters or scene intent');
  const garden=mode==='garden',dir=mode==='inside'?-1:1,forms=new Map(layer.scene.nodes.map(n=>[n.id,n.form])),owners=[],terrainRows=groundRows(layer),hasTerrainIntent=Array.isArray(layer.terrainIntent);
  for(const n of [...layer.nodes].sort((a,b)=>cmp(a.id,b.id))){
@@ -261,6 +262,21 @@ export function buildObservedGlobe(layer,{segments=64,rings=32,mode='outside',de
   specimenAnchors.push(anchor);decorationAnchors.push(anchor);
  }
  const specimenSummary={enabled:!!decorations,eligible:specimenChoice.eligible,eligibleAll:specimenRows.length,filter:decorationFilter,shown:specimenAnchors.length,markers:specimenLods.marker??0,triangles:specimenTriangles,budget:specimenAllowance,lods:specimenLods,refused:refusedSpecimens,byKind:Object.fromEntries(SPECIMEN_KINDS.map(k=>[k,{eligible:specimenRows.filter(r=>r.kind===k).length,shown:specimenAnchors.filter(a=>a.motif===k).length}]))};
+ const groundMax=Math.max(...heights);
+ const surfaceClearance=p=>{
+  if(garden){if(Math.abs(p[0])>EXTENT||Math.abs(p[2])>EXTENT)return null;return p[1]-meshPlanarHeight(p[0],p[2],segments,rings,pos);}
+  const len=Math.hypot(...p);if(!(len>0&&F(len)))return null;const r=p.map(x=>x/len);
+  // Sufficient global bound; subtract margin for faceted sphere if outside.
+  const safe=dir===-1?R-groundMax-len-.22:len-R-groundMax;
+  if(safe>=.25)return safe;
+  const v=meshSurfaceRadius(r,segments,rings,pos);
+  return F(v)?dir*(len-v):null;
+ };
+ const sky=buildSkyHabitats({layer,owners,anchors,mode,detail,enabled:decorations,filter:decorationFilter,selected,budget:skyBudget,surfaceClearance});
+ // Replace only visible old main sky glyphs. Exact owner anchors, stereo
+ // overlays, acoustic threads and all ground mesh remain unchanged.
+ const skyShown=new Set(sky.anchors.map(a=>a.ownerId));
+ if(skyShown.size){let index=0;for(const t of tris){if(skyShown.has(t.id)&&(!t.role||t.role==='macro-form'))continue;tris[index++]=t;}tris.length=index;tris.push(...sky.objects);decorationAnchors.push(...sky.anchors);}
  const threadSummary=buildAcousticThreads(layer,anchors,{enabled:threads,selected,mode,triangleBudget:threadBudget,surface:r=>garden?meshPlanarHeight(r[0],r[2],segments,rings,pos):(meshSurfaceRadius(r,segments,rings,pos)??(R+dir*field(r).height)),emit:(a,b,c,color,q)=>tris.push({p:[a,b,c],color,id:null,role:'acoustic-thread',edge:[q.a,q.b]})});
- return {version:MESH_VERSION,threadSummary,terrainDiagnostics:supportIndex.stats(),scaleSeconds:layer.scaleSeconds,mode,detail,radius:garden?EXTENT:R,segments,rings,terrain:{positions:pos,colors,indices,heights,supports,...(terrainMaterials?{materials:terrainMaterials}:{})},objects:tris,anchors,decorationAnchors,decorationSummary,specimenAnchors,specimenSummary,stereoOwners,macroFamilies,geometryMeaning:garden?'editorial planar garden projection, same-scale supports, no acoustic distance inferred':'editorial 3D scene, supported same-scale observations; neutral sphere elsewhere; no acoustic distance inferred'};
+ return {version:MESH_VERSION,threadSummary,terrainDiagnostics:supportIndex.stats(),scaleSeconds:layer.scaleSeconds,mode,detail,radius:garden?EXTENT:R,segments,rings,terrain:{positions:pos,colors,indices,heights,supports,...(terrainMaterials?{materials:terrainMaterials}:{})},objects:tris,anchors,decorationAnchors,decorationSummary,specimenAnchors,specimenSummary,skyAnchors:sky.anchors,skySummary:sky.summary,skyExtent:sky.extent,stereoOwners,macroFamilies,geometryMeaning:garden?'editorial planar garden projection, same-scale supports, no acoustic distance inferred':'editorial 3D scene, supported same-scale observations; neutral sphere elsewhere; no acoustic distance inferred'};
 }

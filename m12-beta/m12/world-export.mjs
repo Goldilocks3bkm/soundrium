@@ -35,7 +35,7 @@ export async function makeWorldExport({bodyBytes,revisionHash,version},{signal,s
   manifest.captureChronology={version:chronology.version,bodyFile:'chronology.body.json',sha256File:'chronology.body.sha256',sha256:chronology.sha256,bodyBytes:chronology.bodyBytes.length};
   items.push(['chronology.body.json',chronology.bodyBytes],['chronology.body.sha256',enc.encode(chronology.sha256+'  chronology.body.json\n')]);
  }
- if(terrain){need(await verifyTerrainSidecar(p,terrain),'terrain companion mismatch');const bytes=terrainBodyBytes(terrain.body);manifest.terrainIntent={version:terrain.version,bodyFile:'terrain.body.json',sha256File:'terrain.body.sha256',sha256:terrain.sha256,bodyBytes:bytes.length};items.push(['terrain.body.json',bytes],['terrain.body.sha256',enc.encode(terrain.sha256+'  terrain.body.json\n')]);}
+ if(terrain){need(await verifyTerrainSidecar(p,terrain),'terrain companion mismatch');const bytes=terrainBodyBytes(terrain.body);manifest.terrainIntent={version:terrain.version,...(terrain.body.skyVersion?{skyRecipeVersion:terrain.body.skyVersion}:{}),bodyFile:'terrain.body.json',sha256File:'terrain.body.sha256',sha256:terrain.sha256,bodyBytes:bytes.length};items.push(['terrain.body.json',bytes],['terrain.body.sha256',enc.encode(terrain.sha256+'  terrain.body.json\n')]);}
  items.push(['manifest.json',enc.encode(JSON.stringify(manifest,null,2)+'\n')]);const blob=await zipStore(items,signal);
  checkAbort(signal);return {revisionHash,filename:'Soundrium-world-'+revisionHash.slice(0,16)+'.zip',blob,manifest};
 }
