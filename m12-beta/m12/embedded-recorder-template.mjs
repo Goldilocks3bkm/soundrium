@@ -25,5 +25,8 @@ export const ROOT_STRIP_STYLE=`
 .drawer-collapse .bar,.drawer-collapse #simpleRecorder>*:not(#rootRecordingStrip){display:none!important}
 .drawer-collapse #simpleRecorder{padding:0;max-height:none;overflow:visible}
 #simpleRecorder{max-height:min(74dvh,650px)}
+/* One detail entrance on the integrated shell; keep direct close while expanded. */
+.drawer-collapse #rootRecordingStrip:not([data-needs-attention=true]) #recordDetails{display:none}
+@media(min-width:561px){.drawer-collapse .strip-actions #primaryRecord{min-width:112px}}
 @media(max-width:560px){#simpleRecorder #rootRecordingStrip{grid-template-columns:1fr auto;padding:5px 7px;gap:1px 8px}.strip-time{grid-column:1/-1}.strip-actions{grid-column:1/-1}.strip-actions #primaryRecord{flex:1}#stripStatus{font-size:11px}}
 `;

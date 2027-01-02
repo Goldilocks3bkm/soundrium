@@ -6,9 +6,9 @@
 @media(max-width:1080px){#m12RootRecorder{right:8px;top:calc(68px + env(safe-area-inset-top));width:calc(100vw - 16px);max-height:calc(100dvh - 86px - env(safe-area-inset-top))}#app:has(#m12RootRecorder)>.statuspane{top:var(--m12-strip-bottom,calc(160px + env(safe-area-inset-top)))}#app:has(#m12RootRecorder)>.statuspane .horizon-label{display:none}}
 @media(max-width:560px){#m12RootRecorder{top:calc(60px + env(safe-area-inset-top))}}
 @media(max-height:500px){#m12RootRecorder{top:calc(57px + env(safe-area-inset-top));width:min(510px,calc(100vw - 16px));left:8px;right:auto}#app:has(#m12RootRecorder)>.statuspane{top:var(--m12-strip-bottom,calc(165px + env(safe-area-inset-top)))}#app:has(#m12RootRecorder)>.rightcontrols{top:calc(165px + env(safe-area-inset-top));}}
-</style></head>
+</style><link rel="stylesheet" href="./m14-ui.css"></head>
 <body>
-<main id="app">
+<main id="app" data-m14-loading="true">
   <div id="stage" aria-label="三次元で生成された世界"><canvas id="world" tabindex="0" aria-label="音の世界。ドラッグで見回し、方向キーで移動"></canvas><div id="fallback" hidden>この端末では3D描画を開始できませんでした。WAVの数値観測は観測室で確認できます。</div><div id="vignette"></div><div id="landingMarker" aria-hidden="true" hidden>●</div><canvas id="worldviewCanvas" aria-hidden="true" hidden></canvas><canvas id="m8BridgeCanvas" aria-hidden="true" hidden></canvas><canvas id="m8RankCanvas" aria-hidden="true" hidden></canvas><canvas id="scoreRouteCanvas" aria-hidden="true" hidden></canvas><canvas id="traversalCanvas" aria-hidden="true" hidden></canvas><canvas id="contradictionCanvas" aria-hidden="true" hidden></canvas><canvas id="directBloomCanvas" aria-hidden="true" hidden></canvas><canvas id="recurrenceCanvas" aria-hidden="true" hidden></canvas></div>
   <header class="top">
     <div class="brand"><svg width="48" height="48" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28" fill="#e9e9c9" stroke="#789684" stroke-width="1.5"/><path d="M12 40Q25 30 39 41T53 39V48Q31 58 12 46z" fill="#9bb39a"/><path d="M32 12L32 51M13 32H51" stroke="#aab5a0" opacity=".7" stroke-dasharray="2 4"/><path d="M28 35Q20 18 42 17Q41 30 28 35Z" fill="#7c9f83"/><path d="M30 39L38 22" stroke="#496957" stroke-width="1.8"/><circle cx="34" cy="10" r="3" fill="#edc68e"/></svg><div><div class="kicker">SOUNDRIUM · FIELD SONAR β</div><h1>サウンドリウム</h1></div></div>

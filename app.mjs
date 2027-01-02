@@ -2327,6 +2327,14 @@ function startRootAutoWhenReady(q){
 async function rootM12Action(action){
  const g=rootRecorder?.api.globe;if(!g)return;
  const stats=g.stats(),p=rootRecorder.api.presentation.snapshot().visible?.packet;
+ if(action==='guide'){if(rootRecorder.api.stats().phase==='recovery-needed'){openIntegratedRecorder();return;}if(captureAudioBlocked()){toast('録音を続けています。詳細設定は停止後に開けます。');return;}rootRecorder.collapse();openInfo('m12-details',true);return;}
+ if(action==='sound'){if(captureAudioBlocked())return;$('worldSynthToggle').click();return;}
+ if(!rootSceneHost?.active()){
+  if(action==='view'){const current=modeOf(viewState()),order=['bird','walk','outside','inside'],target=order[(order.indexOf(current)+1)%order.length];const token=beginViewMove('explore');menuCoordinator.closeAll();await saveViewChange(()=>navigateExplore(target)).then(ok=>finishViewMove(token,ok));}
+  else if(action==='style'){setWorldview(worldview.mode==='abstract'?'figurative':'abstract',false);}
+  else if(action==='inspect-point'&&selected)openInfo('recipe',true);
+  return;
+ }
  if(action==='view'){
   if(rootViewPending)return;rootAutoPending=false;rootViewPending=true;
   const target=rootViewCycle.next(stats.mode);try{await g.setMode(target);const actual=g.stats().mode;rootViewCycle.settled(actual);if(actual!==target)toast((BASIC_VIEW_LABELS[target]??'指定の視点')+'はこの端末の描画方式では使えません。現在の視点を保ちます。');}finally{rootViewPending=false;}
@@ -2345,12 +2353,48 @@ async function rootM12Action(action){
  else if(action==='inspect-point')openInfo('m12-guide',true);
 }
 function renderRootM12Details(){
- const r=rootRecorder?.api,q=r?.globe.stats();if(!r||!q){body.append(create('p','新しい世界の準備ができていません。','note'));return;}
- body.append(create('p','世界をもっと詳しく見たいときに開く場所です。','note'));
- const observed=create('div',null,'info-card');observed.append(create('b','音を調べる'),panelButton('この音の理由・原音・顕微鏡',()=>openInfo('m12-guide')),panelButton('観測尺度：'+q.scale+'秒（押すと切替）',()=>{void rootM12Action('scale');openInfo('m12-details');}),panelButton(q.mode==='map'?'通常の景色へ':'音響観測地図',async()=>{rootAutoPending=false;rootViewCycle.reset();await r.globe.setMode(q.mode==='map'?'garden':'map');info.close();}));body.append(observed);
- const scenery=create('div',null,'info-card');scenery.append(create('b','詳しい表示設定'),panelButton('造形・配色・描画方式・VA表示保留',()=>openInfo('m12-appearance')));body.append(scenery);
- const sound=create('div',null,'info-card');sound.append(create('b','音と保存'),panelButton('録音の層・世界の再構築',()=>openInfo('m12-layers')),panelButton('原音の譜面',()=>openInfo('m12-score')),panelButton('世界を聴く・合成音',()=>openInfo('m12-listen')),panelButton('世界のしおり・ZIP保存',()=>openInfo('m12-backup')),panelButton('録音履歴・原音保存',()=>openIntegratedRecorder()));body.append(sound);
- body.append(panelButton('従来の庭・研究機能へ',()=>{info.close();rootSceneHost.showLegacy();}));
+ const r=rootRecorder?.api,q=r?.globe.stats(),active=!!rootSceneHost?.active(),research=$('app').dataset.m14Research==='true';
+ const group=(title,subtitle,children)=>{const d=create('details',null,'m14-settings-group'),summary=create('summary');summary.append(create('b',title),create('small',subtitle));d.append(summary,...children);body.append(d);return d;};
+ const go=(kind)=>()=>openInfo(kind);
+ const legacy=(kind)=>()=>{if(active)rootSceneHost.showLegacy();openInfo(kind);};
+ const btn=(label,fn,disabled=false)=>panelButton(label,fn,disabled);
+ const worldButtons=active?[
+  btn('自動散歩：'+(q?.auto?'停止':'開始'),()=>{info.close();void rootM12Action('stroll');}),
+  btn(q?.mode==='map'?'通常の景色へ':'音響観測地図',async()=>{rootAutoPending=false;rootViewCycle.reset();await r.globe.setMode(q.mode==='map'?'garden':'map');info.close();}),
+  btn('配色・造形・GPU／CPU・VA',go('m12-appearance')),
+  btn('従来の庭・研究表示に切替',()=>{rootSceneHost.showLegacy();openInfo('m12-details');})
+ ]:[
+  btn(autoStrollRunning()?'自動散歩を停止':'自動散歩',()=>{info.close();if(autoStrollRunning())stopAutoStroll();else startAutoStroll();}),
+  btn('小さな地図・散歩・視点の詳細',()=>{info.close();setExploreOpen(true);}),
+  btn('従来の庭の造形・配色',go('appearance')),
+  btn('景色のしおり',go('scenery')),
+  btn('新しい観測世界に戻る',()=>{info.close();rootSceneHost.arm();},!rootSceneHost.shown())
+ ];
+ group('世界','散歩・地図・造形・描画方式',worldButtons);
+ group('音','録音・再生・原音と合成音',[
+  btn('録音履歴・原音の保存・詳しい録音設定',()=>openIntegratedRecorder()),
+  btn('録音の層',go(active?'m12-layers':'layers')),
+  btn('原音の譜面',go(active?'m12-score':'score')),
+  btn('世界を聴く・合成音・書き出し',go(active?'m12-listen':'world-listening'))
+ ]);
+ group('観測','尺度・顕微鏡・関係・研究',active?[
+  btn('選んだ音の理由・原音・顕微鏡',go('m12-guide')),
+  btn('観測尺度：'+(q?.scale??1)+'秒（切替）',()=>{void rootM12Action('scale');openInfo('m12-details');}),
+  btn('詳しい音響観測・関係研究（従来の庭）',legacy('inspect'))
+ ]:[
+  btn('ワールドガイド',()=>openGuide('world')),btn('観測室・各種研究機能',go('inspect')),
+  btn('尺度・粒の庭',go('grain')),btn('音を比べる',go('compare')),btn('選んだ音の顕微鏡',go('micro'),!srcOf(selected)),
+  btn('音の関係・時間・左右',go('stereo')),btn('成長の記録',go('growth'))
+ ]);
+ group('管理','再構築・バックアップ・復元・使い方',[
+  btn('世界の再構築・録音の層',go('m12-layers')),
+  btn('世界のしおり・保存／復元',go(active?'m12-backup':'backup')),
+  btn('従来世界のしおり・バックアップ',legacy('backup')),
+  btn('使い方',go('help')),
+  btn(research?'すっきりした表示に戻す':'従来の操作群を表示（比較・研究用）',()=>{if(!research&&active)rootSceneHost.showLegacy();$('app').dataset.m14Research=String(!research);info.close();})
+ ]);
+ // Settings categories are one-at-a-time, preserving a single open surface.
+ for(const d of body.querySelectorAll('.m14-settings-group'))d.addEventListener('toggle',()=>{if(d.open)for(const other of body.querySelectorAll('.m14-settings-group[open]'))if(other!==d)other.open=false;});
 }
 function ensureRootRecorder(){
  if(rootRecorder)return rootRecorder;
@@ -2372,9 +2416,10 @@ function ensureRootRecorder(){
    markStarted:()=>{if(captureOutputOwned('m12'))captureOutputFence.started=true;},
    release:()=>releaseCaptureOutput('m12')
   },onPresentation:p=>{rootSceneHost?.present(p);startRootAutoWhenReady(p.stats);if(p.visible?.packet&&(p.stats.meshState==='ready'||p.stats.mode==='map'))try{localStorage.setItem('soundrium-m12-display-mode',p.stats.mode);}catch{}rootDetail?.offer({packet:p.visible?.packet,scale:p.stats.scale,owners:p.stats.owners,meshState:p.stats.meshState});},onCommitted:r=>{if(r.outcome==='numeric-reconstructed'||r.outcome==='numeric-partial')toast('保全した原音から観測世界を育てました。');if(rootCorpusSession&&!rootCorpusSession.snapshot().active&&!rootCorpusSession.snapshot().closed)void rootCorpusSession.send('load').catch(()=>{});}});
+  delete $('app').dataset.m14Loading;$('app').dataset.m14Simple='true';$('app').dataset.m14Research='false';$('importBtn').querySelector('span').textContent='WAVを追加';
   try{const saved=localStorage.getItem('soundrium-m12-style');if(['garden','light','abstract'].includes(saved)){rootStyleToggle.remember(saved);rootRecorder.api.globe.setStyle(saved);}}catch{}
   return rootRecorder;
- }catch(e){rootRecorderHost?.remove();rootRecorderHost=null;rootRecorder=null;rootDetail?.dispose();rootDetail=null;rootSceneHost?.dispose();rootSceneHost=null;toast('長時間録音の準備ができません。以前の世界はそのままです。');return null;}
+ }catch(e){delete $('app').dataset.m14Loading;rootRecorderHost?.remove();rootRecorderHost=null;rootRecorder=null;rootDetail?.dispose();rootDetail=null;rootSceneHost?.dispose();rootSceneHost=null;toast('長時間録音の準備ができません。以前の世界はそのままです。');return null;}
 }
 async function restoreRootM12Mode(){
  // Mount the same recorder on the initial screen, with details folded.
@@ -2384,8 +2429,8 @@ async function restoreRootM12Mode(){
  if(preference==='m12'||preference===null&&demo)rootSceneHost.arm();
 }
 function openIntegratedRecorder(){
- if(!rootRecorder?.api.active()&&!rootCorpusCanMutate())return;
- info.close();const r=ensureRootRecorder();if(r)r.open();
+ menuCoordinator.closeAll();
+ if(info.open)info.close();const r=ensureRootRecorder();if(r)r.open();
 }
 async function presentIntegratedCommit(r){
  if(!r.packet)return;const recorder=ensureRootRecorder();if(!recorder)return;
@@ -2561,7 +2606,7 @@ document.addEventListener('click',e=>{
 
 function renderAddSound(){
  body.append(create('p','録音するか、WAVを追加すると世界が育ちます。もとの音は残ります。'));
- const recorderCard=create('div',null,'info-card');recorderCard.append(create('b','その場で長く音を録る'),create('p','本体を開いたまま、録音の保全・解析・景色の暫定観測を行います。','note'),panelButton('録音の詳細設定',()=>openIntegratedRecorder(),!rootCorpusCanMutate()));body.append(recorderCard);
+ const recorderCard=create('div',null,'info-card');recorderCard.append(create('b','その場で長く音を録る'),create('p','本体を開いたまま、録音の保全・解析・景色の暫定観測を行います。','note'),panelButton('録音の詳細設定',()=>openIntegratedRecorder(),!rootCorpusCanMutate()));if($('app').dataset.m14Research==='true')body.append(recorderCard);
  mountIntegratedCorpus(body);
  const legacy=document.createElement('details');legacy.className='m12-later-settings';legacy.append(create('summary','詳しい設定・従来の庭の録音'));body.append(legacy);
  const before=[...body.children];
@@ -3741,6 +3786,8 @@ function renderGuide(){
  guidePanel.playing(playing||pendingPlay,playingSelectionId);
 }
 function openInfo(kind,fromUser=false){
+ if(rootRecorder?.api.active()&&kind!=='import-recovery'){toast('録音中。停止してから詳細を開いてね。');return;}
+ if(kind!=='m12-details')rootRecorder?.collapse();
  if(panelKind==='m12-guide'||panelKind==='m12-score')releaseRootM12Audio();if(panelKind==='m12-backup')releaseRootM12Export();
  if(typeof pauseAutoStroll==='function')pauseAutoStroll();
  if(inlineCaptureActive()){toast('録音中は停止ボタンから録音を終えてね。');return;}
@@ -3827,7 +3874,8 @@ function openInfo(kind,fromUser=false){
   world.nodes.filter(n=>!n.notComparable).forEach(n=>{const b=panelButton((n.sourceName?n.sourceName+' · ':'')+fmtTime(n.start)+' ・ '+(n.zone==='sky'?'空':n.zone==='ground'?'大地':'境界')+' · '+familyName(n),()=>{info.close();selectNode(n.id,true)});grid.append(b)});shelf.append(...grid.children);body.append(shelf);shelf.open=true;makePointShelf(shelf);
   if(world.stats.notComparableNodes){body.append(create('h3','比較できない断片'));world.nodes.filter(n=>n.notComparable).forEach(n=>{const b=create('button',(n.sourceName?n.sourceName+' · ':'')+fmtTime(n.start)+' ・ '+(n.reason||'比較不能'));b.onclick=()=>{selectNode(n.id);info.close()};body.append(b);})}
  }
- if(!info.open){if(info.showModal)info.showModal();else info.open=true}
+ if(!info.open){if(kind==='m12-details'&&info.show){info.dataset.m14Settings='true';info.show();}else if(info.showModal)info.showModal();else info.open=true}
+ if(info.dataset.m14Settings==='true'&&kind!=='m12-details'&&!['capture','import-recovery','live-inline'].includes(kind))body.prepend(panelButton('← 詳細設定に戻る',()=>openInfo('m12-details')));
  if(resetScroll){info.scrollTop=0;body.scrollTop=0;}if(kind==='capture')updateCapturePanel();const nav=$('viewNavigation');if(nav&&$('viewNavModal'))$('viewNavModal').append(nav);panelSucceeded=true;updateViewHistoryUI();
  }finally{finishViewMove(panelToken,panelSucceeded);}
 }
@@ -3873,6 +3921,8 @@ window.addEventListener('keydown',e=>{
  const key=navigationKey(e.key);if(key){stopAutoStroll('manual-input');if(key!=='shift')e.preventDefault();keys.add(key)}
 });
 window.addEventListener('keyup',e=>keys.delete(navigationKey(e.key)));window.addEventListener('blur',()=>{stopAutoStroll('context-changed');stopWorldListening();stopScore();stopAudio();releaseClip();cancelLanding();explorationGestures?.reset();keys.clear();pressed.clear()});
+document.addEventListener('pointerdown',e=>{if(info.open&&info.dataset.m14Settings==='true'&&!info.contains(e.target)){if(!['capture','import-recovery','live-inline'].includes(panelKind)&&!captureLive())info.close();}},true);
+info.addEventListener('close',()=>{if(!info.open)delete info.dataset.m14Settings;});
 info.addEventListener('cancel',e=>{if(panelKind==='capture'&&captureLive()){e.preventDefault();requestCloseInfo();}});
 info.addEventListener('close',()=>{releaseRootM12Export();releaseRootM12Audio();if(pendingImport)pendingImport.leaveArmedAt=null;});
 info.addEventListener('close',()=>{if(!info.open){guidePanel?.destroy();guidePanel=null;if(panelKind==='live-inline')inlineCapture?.closePreparation();if(panelKind==='capture')cancelShortPreparation();}});
@@ -3974,7 +4024,12 @@ function tickWorldSynth(){
  if(active)worldSynth.update(plan);else worldSynth.quiet();
  const label=m12&&rootSoundPending?'♫ 音：準備中':!worldSynth.enabled?'♫ 音：OFF':worldSynth.state==='unavailable'?'♫ 音：未対応':active?'♫ 音：ON':'♫ 地形の音';
  if(b.textContent!==label)b.textContent=label;
- b.setAttribute('aria-pressed',String(worldSynth.enabled));b.dataset.sounding=String(active);b.title=active?'地形から合成した音を停止':'地形の音を聴く（合成・原音とは別）';
+ b.setAttribute('aria-pressed',String(worldSynth.enabled));b.dataset.sounding=String(active);
+ if(rootSceneHost){
+  const q=rootRecorder?.api.globe.stats(),mode=m12?q?.mode:({bird:'garden',walk:'garden-walk',outside:'scene',inside:'inside',map:'map'}[modeOf(viewState())]??'garden');
+  rootSceneHost.updateControls({mode,style:m12?q?.style:worldview.mode==='abstract'?'abstract':'garden',sound:active||rootSoundPending,blocked:captureAudioBlocked()});
+  $('app').dataset.m14Selected=String(!!selected&&!demo);$('app').dataset.m14SaveWarning=String(['blocked','archive','ephemeral'].includes(storageMode)||!!pendingImport||coreMutationPending());$('app').dataset.m14Moving=String(['walk','inside','outside'].includes(modeOf(viewState())));
+ }b.title=active?'地形から合成した音を停止':'地形の音を聴く（合成・原音とは別）';
 }
 function initWorldSynthUI(){
  $('worldSynthToggle').onclick=()=>{

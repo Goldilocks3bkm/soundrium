@@ -37,6 +37,7 @@ export function syncRootRecordingStrip(root,{phase,locked,active,received,second
  else {target=el('prepare');label='● 録音開始';}
  primary.textContent=label;primary.disabled=!target||target.disabled||target.hidden;
  primary.dataset.recording=String(phase==='recording'||phase==='starting');
+ el('rootRecordingStrip').dataset.needsAttention=String(['recovery-needed','held','interrupted'].includes(phase)||!!issue);
  // Compact, truthful display of distinct record/visible frontiers.
  const elapsed=Number.isFinite(received)?Math.floor(received):0;
  const clock=n=>Math.floor(n/60)+':'+String(n%60).padStart(2,'0');

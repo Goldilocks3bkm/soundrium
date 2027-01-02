@@ -24,7 +24,7 @@ export function createEmbeddedRecorder({host,captureFence,onCaptureState=()=>{},
  if(strip){strip.details.onclick=()=>setCollapsed(!collapsed);host.hidden=false;setCollapsed(true);
   // Keep the original status/menu controls below the measured compact strip
   // at narrow widths, including when a real warning increases its height.
-  const position=()=>{if(collapsed)host.parentElement?.style.setProperty('--m12-strip-bottom',Math.ceil(host.getBoundingClientRect().bottom+7)+'px');};
+  const position=()=>{if(collapsed){const rect=host.getBoundingClientRect();host.parentElement?.style.setProperty('--m12-strip-bottom',Math.ceil(rect.bottom+7)+'px');host.parentElement?.style.setProperty('--m14-record-h',Math.ceil(rect.height+22)+'px');}};
   position();if(typeof ResizeObserver==='function'){const ro=new ResizeObserver(position);ro.observe(host);window.addEventListener('resize',position);window.addEventListener('pagehide',()=>{ro.disconnect();window.removeEventListener('resize',position);},{once:true});}
  }
  return {api,root,open(){host.hidden=false;setCollapsed(false);api.refreshWorld();},collapse:()=>setCollapsed(true),isOpen:()=>!host.hidden};
